@@ -1,0 +1,87 @@
+paths:
+  # Every project keeps its files in <data_root>/<client>/<project>/
+  # {datasets,checkpoints,experiments}; client and project folders are made
+  # when they are created on the Clients page.
+  data_root: /dinomaly_data
+  # Dashboard runtime state (image preview cache, migration reports).
+  state: /dinomaly_data/.platform
+  weights: /weights
+  # /proc of the host, used to describe processes using the GPU.
+  host_proc: /host/proc
+  # Host location of data_root, shown in the GPU panel and on project pages.
+  # Empty shows the paths as the application sees them.
+  data_display_root: ""
+
+server:
+  # Inside the backend container; the HTTPS proxy (deploy/proxy) forwards here.
+  host: 0.0.0.0
+  port: 8000
+  # Certificate and key for HTTPS inside the app. Leave empty when a proxy in
+  # front of the app terminates TLS (the Compose deployment).
+  tls_cert: ""
+  tls_key: ""
+  # Addresses or networks allowed to set X-Forwarded-Proto/For: the proxy's
+  # network (DINOMALY_NETWORK_SUBNET in the Compose env file).
+  trusted_proxies:
+    - 172.30.91.0/24
+
+auth:
+  # A login ends 7 days after sign-in at the latest, and after 3 days unused.
+  session_max_age_days: 7
+  session_idle_days: 3
+  # 5 wrong passwords in 5 minutes for the same address and e-mail give HTTP 429.
+  login_max_failures: 5
+  login_window_seconds: 300
+  # Random string (32+ characters) keying the hash of session tokens. Keep it
+  # outside the repo; the Compose deployment mounts it as a secret.
+  secret_key_file: /run/secrets/dinomaly_session_secret
+
+training:
+  defaults:
+    family: dinov2reg
+    size: small
+    total_iters: 40000
+    batch_size: 16
+    image_size: 448
+    crop_size: 392
+    dropout: 0.4
+    loose_ratio: 0.9
+    seed: 1
+    workers: 4
+    lc: 2
+    input_mode: rgb
+  families:
+    dinov2reg:
+      label: DINOv2
+      patch: 14
+      pattern: "dinov2reg_vit_{size}_14"
+    dinov3:
+      label: DINOv3
+      patch: 16
+      pattern: "dinov3_vit_{size}_16"
+  sizes: [small, base, large]
+  # "auto" picks the mode recorded for the dataset (runner.input_mode_for).
+  input_modes: [auto, rgb, lab_a, hs, hsv]
+
+gpu:
+  minimum_free_mib: 3500
+  # A GPU process using at least this much memory blocks queued launches.
+  blocker_vram_mib: 512
+  queue_poll_seconds: 8
+
+# Where trainings and evaluations run. "inline": child processes of the backend (restarting the backend stops
+# them). "runner": the runner service of deploy/compose.yaml runs them, so the backend and the web app can be
+# redeployed while a job runs (see deploy/README.md).
+workers:
+  mode: inline
+  heartbeat_timeout_seconds: 30
+  claim_timeout_seconds: 90
+  stop_wait_seconds: 20
+  runner_poll_seconds: 1
+
+database:
+  host: postgres
+  port: 5432
+  name: dinomaly
+  user: dinomaly
+  password_file: /run/secrets/dinomaly_db_password

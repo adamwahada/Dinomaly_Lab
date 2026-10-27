@@ -1,0 +1,86 @@
+.git
+.idea
+.vscode
+.venv
+venv
+__pycache__
+**/__pycache__
+*.py[cod]
+dataset
+datasets
+data
+experiments
+checkpoints
+saved_results
+dinomaly_core/backbones/weights
+.pytest_cache
+.mypy_cache
+.ruff_cache
+runs
+backups
+backup*
+
+# Local data, checkpoints, weights, and generated results
+**/checkpoints/
+**/weights/
+**/inference_results*/
+**/visualization*/
+**/visualizations/
+# Docker ignores a trailing slash, so the two patterns above would also drop source files named visualization*.py.
+!**/visualization*.py
+**/outputs/
+*.pth
+*.pt
+*.ckpt
+*.safetensors
+*.onnx
+*.engine
+*.h5
+*.pb
+*.pkl
+*.pickle
+*.npy
+*.npz
+*.parquet
+
+# Local environment files and deployment secrets
+.env
+.env.*
+**/.env
+**/.env.*
+*.env
+*.env.*
+!*.env.example
+!**/*.env.example
+deploy/dashboard.docker.env
+deploy/tls/
+tls/
+**/tls/
+
+# Credentials, certificates, runtime databases, and logs
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.log
+
+# Server-local platform configuration
+config/platform.yaml
+
+# Frontend local installs and builds
+frontend/node_modules
+frontend/dist
+
+# Secrets never belong in the repository or an image. Keep server settings and
+# passwords in /etc/dinomaly (see deploy/README.md).
+*password*
+!backend/app/services/passwords.py
+*secret*
+*.secret
+secrets/

@@ -1,0 +1,172 @@
+# Dinomaly platform: HTTPS proxy + React build, FastAPI backend (GPU), PostgreSQL.
+#
+#   docker compose --env-file /etc/dinomaly/dashboard.docker.env -f deploy/compose.yaml up -d --build
+#
+# Host locations come from the env file; the application's own settings come
+# from the platform YAML (DINOMALY_CONFIG_HOST_FILE), whose paths are the
+# container paths mounted below. See deploy/README.md.
+
+name: ${DINOMALY_PROJECT:-dinomaly}
+
+# Container logs (stdout/stderr) rotate; training/evaluation logs are files
+# in each experiment folder and are not affected.
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: ${DINOMALY_LOG_MAX_SIZE:-20m}
+      max-file: "${DINOMALY_LOG_MAX_FILES:-5}"
+
+x-hardening: &hardening
+  <<: *logging
+  init: true
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+services:
+  postgres:
+    <<: *logging
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dinomaly
+      POSTGRES_DB: dinomaly
+      POSTGRES_PASSWORD_FILE: /run/secrets/dinomaly_db_password
+    secrets: [dinomaly_db_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [platform]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dinomaly -d dinomaly"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "${DINOMALY_POSTGRES_CPUS:-1}"
+          memory: ${DINOMALY_POSTGRES_MEMORY:-1g}
+
+  backend:
+    <<: *hardening
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    image: dinomaly-backend:${DINOMALY_IMAGE_TAG:-local}
+    user: "${DINOMALY_UID:-1000}:${DINOMALY_GID:-1000}"
+    shm_size: 1gb
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=512m,mode=1777
+    environment:
+      MPLCONFIGDIR: /tmp/matplotlib
+      HOME: /tmp/home
+    secrets: [dinomaly_db_password, dinomaly_session_secret]
+    volumes:
+      - ${DINOMALY_CONFIG_HOST_FILE:?set DINOMALY_CONFIG_HOST_FILE}:/config/platform.yaml:ro
+      # One mount for every client/project folder (paths.data_root in the YAML).
+      - ${DINOMALY_DATA_HOST_PATH:?set DINOMALY_DATA_HOST_PATH}:/dinomaly_data
+      - ${DINOMALY_WEIGHTS_HOST_PATH:?set DINOMALY_WEIGHTS_HOST_PATH}:/weights:ro
+      - /proc:/host/proc:ro
+    networks: [platform]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # With workers.mode "runner" (the YAML) the trainings run in the runner service below, so a restart of this
+    # container does not stop them; with "inline" they run here and these limits cover them too.
+    # The GPU is visible here for the nvidia-smi report and the launch checks.
+    deploy:
+      resources:
+        limits:
+          cpus: "${DINOMALY_BACKEND_CPUS:-2}"
+          memory: ${DINOMALY_BACKEND_MEMORY:-4g}
+          pids: ${DINOMALY_BACKEND_PIDS:-4096}
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  # Runs the trainings and evaluations the backend schedules (training/runner.py, workers.mode "runner").
+  # Same image and mounts as the backend. Recreate it only when nothing trains: its jobs end with it.
+  runner:
+    <<: *hardening
+    image: dinomaly-backend:${DINOMALY_IMAGE_TAG:-local}
+    entrypoint: ["python", "-m", "training.runner"]
+    user: "${DINOMALY_UID:-1000}:${DINOMALY_GID:-1000}"
+    shm_size: 1gb
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=512m,mode=1777
+    environment:
+      MPLCONFIGDIR: /tmp/matplotlib
+      HOME: /tmp/home
+    secrets: [dinomaly_db_password]
+    volumes:
+      - ${DINOMALY_CONFIG_HOST_FILE:?set DINOMALY_CONFIG_HOST_FILE}:/config/platform.yaml:ro
+      - ${DINOMALY_DATA_HOST_PATH:?set DINOMALY_DATA_HOST_PATH}:/dinomaly_data
+      - ${DINOMALY_WEIGHTS_HOST_PATH:?set DINOMALY_WEIGHTS_HOST_PATH}:/weights:ro
+      - /proc:/host/proc:ro
+    networks: [platform]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # It refreshes this file every round; a runner that stops refreshing it is unhealthy.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, sys, time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/runner-alive') < 30 else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    # The training and evaluation processes run here: these limits cover them.
+    deploy:
+      resources:
+        limits:
+          cpus: "${DINOMALY_RUNNER_CPUS:-6}"
+          memory: ${DINOMALY_RUNNER_MEMORY:-24g}
+          pids: ${DINOMALY_RUNNER_PIDS:-4096}
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  proxy:
+    <<: *hardening
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.frontend
+    image: dinomaly-proxy:${DINOMALY_IMAGE_TAG:-local}
+    user: "${DINOMALY_UID:-1000}:${DINOMALY_GID:-1000}"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m,mode=1777
+    ports:
+      - "${DINOMALY_BIND_ADDRESS:-0.0.0.0}:${DINOMALY_PORT:-8091}:8443"
+    volumes:
+      - ${DINOMALY_TLS_HOST_PATH:?set DINOMALY_TLS_HOST_PATH}:/tls:ro
+    networks: [platform]
+    depends_on:
+      backend:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "${DINOMALY_PROXY_CPUS:-0.5}"
+          memory: ${DINOMALY_PROXY_MEMORY:-256m}
+
+networks:
+  platform:
+    ipam:
+      config:
+        # The backend trusts X-Forwarded-* only from this range (YAML
+        # server.trusted_proxies); keep the two in step.
+        - subnet: ${DINOMALY_NETWORK_SUBNET:-172.30.91.0/24}
+
+volumes:
+  pgdata:
+
+secrets:
+  dinomaly_db_password:
+    file: ${DINOMALY_DB_PASSWORD_HOST_FILE:?set DINOMALY_DB_PASSWORD_HOST_FILE}
+  dinomaly_session_secret:
+    file: ${DINOMALY_SESSION_SECRET_HOST_FILE:?set DINOMALY_SESSION_SECRET_HOST_FILE}

@@ -1,0 +1,13 @@
+[Unit]
+Description=Renew the Dinomaly dashboard IP TLS certificate
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+SupplementaryGroups=docker
+EnvironmentFile=/etc/dinomaly-dashboard.env
+WorkingDirectory=${DINOMALY_APP_DIR}
+ExecStart=${DINOMALY_APP_DIR}/deploy/renew-dinomaly-cert.sh
