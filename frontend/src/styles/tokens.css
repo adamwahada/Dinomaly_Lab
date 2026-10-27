@@ -1,0 +1,25 @@
+/* Design tokens (unchanged from the original dashboard stylesheet). */
+:root {
+  color-scheme: light;
+  --ink: #1c2430;
+  --muted: #5c6775;
+  --line: #d5dbe3;
+  --paper: #f4f6f8;
+  --card: #fff;
+  --green: #0f6b4c;
+  --green-soft: #e5f6ee;
+  --red: #9d2c2c;
+
+  /* Account pages, sidebar and dialogs (ported from the YOLO platform). */
+  --side-w: 256px;
+  --hover: #f3f5f7;
+  --ok: #17803d;
+  --ok-bg: #e3f5ea;
+  --warn: #8a5a00;
+  --warn-bg: #fff2d6;
+  --bad: #b3261e;
+  --bad-bg: #fde7e5;
+  --info: #1d4f91;
+  --info-bg: #e5eefb;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
