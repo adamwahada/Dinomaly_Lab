@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import uuid
 from pathlib import Path
 
@@ -19,7 +20,9 @@ from backend.app.main import create_app
 from backend.app.services.account_service import AccountService
 
 DATABASE_URL = os.environ.get("DINOMALY_TEST_DATABASE_URL", "")
-PASSWORD = "Projects-test-pass-42"
+# Made up for each test run: no password is written in the repository, and the test accounts exist only in
+# throwaway databases.
+PASSWORD = "T-" + secrets.token_urlsafe(18)
 ORIGIN = "https://testserver"
 TEMPLATE = "dinomaly_test_template"
 

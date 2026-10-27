@@ -68,7 +68,7 @@ go in the YAML. Restart the service after editing it.
 
 ```bash
 alembic -c backend/alembic.ini upgrade head          # create/upgrade the schema
-python -m backend.cli.manage_users add admin --admin  # first account
+python -m backend.cli.manage_users add you@example.com --admin  # first account (asks for a temporary password)
 python -m backend.app                                 # API
 
 cd frontend && npm ci

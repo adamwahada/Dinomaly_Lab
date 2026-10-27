@@ -47,7 +47,7 @@ cp config/platform.example.yaml /etc/dinomaly/platform.yaml                  # t
 $DC build
 $DC up -d postgres
 $DC run --rm --entrypoint alembic backend -c backend/alembic.ini upgrade head
-$DC run --rm --entrypoint python backend -m backend.cli.manage_users add admin --admin
+$DC run --rm --entrypoint python backend -m backend.cli.manage_users add you@example.com --admin
 $DC up -d
 ```
 
