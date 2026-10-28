@@ -7,6 +7,7 @@ waiting training starts only after a running evaluation ends. One evaluation at 
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,9 +16,10 @@ from sqlalchemy.orm import Session, sessionmaker
 from backend.app.db.engine import transaction
 from backend.app.db.models import EvaluationJob
 from backend.app.repositories.job_repository import ACTIVE_STATUSES, JobRepository, now
-from backend.app.services.checkpoint_service import _load_metadata, checkpoint_file
+from backend.app.services.asset_service import tree_stats
+from backend.app.services.checkpoint_service import EVALUATION_RUN, _load_metadata, checkpoint_file
 from backend.app.services.gpu_service import YOLO_EVALUATION_MIB, estimate_evaluation_mib
-from backend.app.services.project_service import ProjectScope
+from backend.app.services.project_service import ProjectError, ProjectScope
 from backend.app.services.queue_service import QueueService, iso, project_summary, tail_text
 from backend.app.services.worker_launcher import kill_process_tree, wait_until
 from backend.app.services.yolo_models import YoloModels
@@ -26,7 +28,7 @@ from dataset_ops.layout import inside
 from dataset_ops.postprocess import PostProcess
 from dataset_ops.layout import dataset_categories
 from dinomaly_core.runner import dataset_layout_root, resolve_dataset_root
-from training.execution.evaluate import create_evaluation
+from training.execution.evaluate import create_evaluation, evaluations_dir
 
 
 VISUALIZATION_MODES = ("heatmap", "boxes")
@@ -246,6 +248,28 @@ class EvaluationService:
     def yolo_models(scope: ProjectScope) -> list[dict]:
         """The project's YOLO zone detectors, for the post-processing choice."""
         return YoloModels(scope.storage.yolo_models).listing()
+
+    def delete_run(self, scope: ProjectScope, checkpoint_name: str, run: str) -> dict:
+        """Remove a saved evaluation of a checkpoint (`evaluations/<checkpoint>/evaluation_vN`); refused while one is writing it."""
+        root = scope.storage.checkpoints.resolve()
+        try:
+            checkpoint = checkpoint_file(str(checkpoint_name or ""), root)
+        except (ValueError, FileNotFoundError):
+            raise ProjectError(404, "CHECKPOINT_NOT_FOUND", "That checkpoint does not exist.") from None
+        missing = ProjectError(404, "EVALUATION_NOT_FOUND", "That evaluation does not exist (it may still be running).")
+        if not EVALUATION_RUN.match(str(run or "")):
+            raise missing
+        folder = inside(evaluations_dir(checkpoint, root) / run, root)
+        if folder.is_symlink() or not (folder / "metrics.json").is_file():
+            raise missing
+        with transaction(self.sessions) as session:
+            repository = JobRepository(session)
+            repository.lock_queue()
+            if any(Path(job.output_dir).resolve() == folder.resolve() for job in repository.active_evaluations()):
+                raise ProjectError(409, "IN_USE", f"{run} is still being made. Stop it first.")
+            files, size = tree_stats(folder)
+            shutil.rmtree(folder)
+        return {"deleted": run, "files": files, "bytes": size}
 
     def stop(self) -> dict:
         if self.queue.launcher.external:

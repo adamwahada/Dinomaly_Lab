@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import pickle
+import re
 import threading
 import time
 import zipfile
@@ -74,6 +75,7 @@ def _load_metadata(path: Path) -> dict:
 
 
 # Checkpoint metadata by (path, mtime, size), shared by every project's service.
+EVALUATION_RUN = re.compile(r"^evaluation_v\d+$")
 _METADATA_LOCK = threading.Lock()
 _METADATA: dict[tuple, dict] = {}
 
@@ -161,6 +163,9 @@ class CheckpointService:
                 "dataset_name": Path(dataset_path).name if isinstance(dataset_path, str) and dataset_path else None,
                 # Not ready while the file is still changing (a run saving it from the terminal): no download yet.
                 "ready": now - stat.st_mtime >= CHECKPOINT_SETTLE_SECONDS,
+                # What has been done with it: saved evaluations (as the checkpoint view lists them) and finished visualisations.
+                "evaluation_count": len(self._evaluations(path, self.metadata(path))),
+                "visualization_count": self._visualization_count(path),
                 "_modified": stat.st_mtime,
             })
         items.sort(key=lambda item: item["_modified"], reverse=True)
@@ -250,6 +255,14 @@ class CheckpointService:
             if child.is_dir() and not child.name.startswith(".") and "visual" not in child.name:
                 yield from self._saved_metrics(child, depth - 1)
 
+    def _visualization_count(self, checkpoint: Path) -> int:
+        """Finished visualisations of this checkpoint (`evaluations/<checkpoint>/visualization_vN` with its visualization.json)."""
+        local = evaluations_dir(checkpoint, self.root)
+        if not local.is_dir():
+            return 0
+        return sum(1 for child in local.iterdir()
+                   if child.is_dir() and child.name.startswith("visualization") and (child / "visualization.json").is_file())
+
     def _evaluations(self, checkpoint: Path, metadata: dict) -> list[dict]:
         found: dict[Path, dict] = {}
         local = evaluations_dir(checkpoint, self.root)
@@ -257,6 +270,9 @@ class CheckpointService:
             for child in local.iterdir():
                 if child.is_dir():
                     self._add_metrics(found, child / "metrics.json", child.name)
+                    saved = found.get((child / "metrics.json").resolve())
+                    if saved is not None and EVALUATION_RUN.match(child.name):
+                        saved["run"] = child.name    # an evaluation of the platform: the one kind that can be deleted
         experiment = self.locate(self.experiments, metadata.get("experiment_dir"), ("experiments",))
         if experiment and experiment.is_dir():
             self._add_metrics(found, experiment / "metrics.json", experiment.name)

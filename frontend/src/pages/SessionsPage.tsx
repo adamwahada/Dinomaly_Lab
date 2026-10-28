@@ -1,8 +1,9 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 
 import { api, errorMessage } from "../api/client";
 import type { SessionDetail, SessionRecord, TagsResponse } from "../api/types";
 import { scoped, useProject } from "../app/project";
+import { Launcher } from "../components/Avatar";
 import { Modal } from "../components/Modal";
 import { IconButton } from "../components/Icons";
 import { usePaging } from "../components/Pager";
@@ -110,7 +111,7 @@ export function SessionsPage() {
   const rows: [string, unknown][] = detail ? [
     ["Dataset", detail.dataset_path],
     ["Backbone", detail.backbone],
-    ["Launched by", launcherName(detail.created_by)],
+    ["Launched by", launcherName(detail.created_by) ? <Launcher person={detail.created_by} /> : ""],
     ["Started", formatDate(detail.created_at)],
     ["Finished", formatDate(detail.finished_at)],
     ["Iterations", detail.total_iters ? `${detail.iteration || 0} / ${detail.total_iters}` : ""],
@@ -144,7 +145,7 @@ export function SessionsPage() {
                         <td><span className={`status ${session.status}`}>{statusLabel(session.status)}</span></td>
                         <td className="muted cell-wrap">{session.dataset || "–"}</td>
                         <td className="muted cell-wrap">{session.checkpoint_name || "–"}</td>
-                        <td className="muted">{launcherName(session.created_by) || "–"}</td>
+                        <td>{launcherName(session.created_by) ? <Launcher person={session.created_by} /> : <span className="muted">–</span>}</td>
                         <td className="muted">{formatDate(session.finished_at || session.created_at) || "–"}</td>
                         <td>{(session.tags || []).length ? <span className="tags">{session.tags.map((tag) => <span key={tag}>{tag}</span>)}</span> : <span className="muted">–</span>}</td>
                         {remove.isAdmin && (
@@ -171,7 +172,7 @@ export function SessionsPage() {
             <>
               <dl className="detail-grid" id="session-details">
                 {rows.filter(([, value]) => value !== undefined && value !== null && value !== "").flatMap(([label, value]) => [
-                  <dt key={`${label}-t`}>{label}</dt>, <dd key={`${label}-d`}>{String(value)}</dd>,
+                  <dt key={`${label}-t`}>{label}</dt>, <dd key={`${label}-d`}>{typeof value === "object" ? (value as ReactNode) : String(value)}</dd>,
                 ])}
               </dl>
               <section className="card" aria-labelledby="tags-heading">

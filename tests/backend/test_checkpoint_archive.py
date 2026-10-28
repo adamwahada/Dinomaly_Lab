@@ -36,6 +36,25 @@ def rows(app):
         return sorted((row.project_id, row.name) for row in session.query(CheckpointArchive))
 
 
+# -- what has been done with each checkpoint ------------------------------------------------------------------
+
+
+def test_the_list_says_which_checkpoints_have_evaluations_and_visualizations(client, world):
+    results = world["roots"]["pcb"] / "evaluations/f1_top"
+    for name, extra in (("evaluation_v1", {"Sample_AUROC": 0.7}), ("evaluation_v2", {"Sample_AUROC": 0.8})):
+        (results / name).mkdir(parents=True)
+        (results / name / "metrics.json").write_text(__import__("json").dumps({"checkpoint_path": "x", **extra}))
+        (results / name / "config.json").write_text("{}")
+    (results / "evaluation_v3").mkdir()                                              # started, nothing saved yet
+    (results / "visualization_v1").mkdir()
+    (results / "visualization_v1/visualization.json").write_text("{}")               # a finished visualisation
+    (results / "visualization_v2").mkdir()                                           # one still running: no result file yet
+    items = listing(client, world["pcb"])
+    assert (items["f1_top.pth"]["evaluation_count"], items["f1_top.pth"]["visualization_count"]) == (2, 1)
+    assert (items["f2_top.pth"]["evaluation_count"], items["f2_top.pth"]["visualization_count"]) == (0, 0)
+    assert listing(client, world["other"])["f1_top.pth"]["evaluation_count"] == 0     # another project's checkpoint of that name
+
+
 # -- archive ------------------------------------------------------------------------------------------------
 
 

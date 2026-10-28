@@ -67,6 +67,8 @@
 .shell.collapsed { grid-template-columns: minmax(0, 1fr); }
 .shell-main { position: relative; min-width: 0; }
 .shell.collapsed .shell-main > header { padding-top: 64px; }
+/* The sidebar is navigation: a double click on the workspace, the name or the menu must not select its text. */
+.sidebar, .sidebar * { user-select: none; -webkit-user-select: none; }
 .sidebar {
   position: sticky; top: 0; height: 100vh; overflow-y: auto;
   display: flex; flex-direction: column; background: var(--card); border-right: 1px solid var(--line);

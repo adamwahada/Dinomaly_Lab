@@ -346,6 +346,9 @@ export interface CheckpointEntry {
   archived_at: string | null;
   /** False while the file is still changing (being saved): not offered for download yet. */
   ready: boolean;
+  /** Saved evaluations, and finished visualisations, of this checkpoint. */
+  evaluation_count: number;
+  visualization_count: number;
 }
 
 export interface EvaluationJob {
@@ -413,6 +416,8 @@ export interface VisualizationRecord {
 
 export interface SavedEvaluation {
   label: string;
+  /** The platform's evaluation folder (evaluation_vN): present when it can be deleted. */
+  run?: string;
   created_at_utc: string | null;
   dataset_path: string | null;
   metrics: Record<string, unknown>;

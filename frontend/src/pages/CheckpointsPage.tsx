@@ -5,6 +5,7 @@ import { api, errorMessage } from "../api/client";
 import type {
   CheckpointDetail, CheckpointEntry, EvaluationJob, EvaluationStatus, GpuReport, ReadyDataset, SavedEvaluation,
 } from "../api/types";
+import { useAuth } from "../app/auth";
 import { about, useLatest, useLive } from "../app/live";
 import { ArchivedNotice, projectPath, scoped, useProject } from "../app/project";
 import { Icon, IconButton, IconLink } from "../components/Icons";
@@ -91,7 +92,8 @@ export function CheckpointsPage() {
   }, [project.id, latest]);
   useEffect(() => { void loadList(); }, [loadList]);
   // New, saved, archived or removed checkpoints (from anyone): reload the list; filters and the open one stay.
-  useLive(about(["checkpoint"], project.id), () => void loadList());
+  // An evaluation or a visualisation finishing changes what the list shows for its checkpoint.
+  useLive(about(["checkpoint", "evaluation"], project.id), () => void loadList());
   const remove = useAssetDelete(project, async () => { setOpenName(""); await loadList(); });
 
   async function setArchived(checkpoint: CheckpointEntry, archived: boolean) {
@@ -193,7 +195,7 @@ export function CheckpointsPage() {
                 <p className="table-empty">{emptyText}</p>
               ) : (
                 <table className="data-table" id="checkpoint-list">
-                  <thead><tr><th>Name</th><th>Dataset</th><th>Modified</th><th /></tr></thead>
+                  <thead><tr><th>Name</th><th>Dataset</th><th>Results</th><th>Modified</th><th /></tr></thead>
                   <tbody>
                     {rows.map((checkpoint) => (
                       <tr key={checkpoint.name} className={`clickable${openName === checkpoint.name ? " selected" : ""}`}
@@ -206,6 +208,7 @@ export function CheckpointsPage() {
                             data-tip-hint="The file is still being written. It can be downloaded once it is complete.">Saving…</span></>}
                         </td>
                         <td className="muted cell-wrap">{checkpoint.dataset_name || "–"}</td>
+                        <td><ResultBadges checkpoint={checkpoint} /></td>
                         <td className="muted">{formatDate(checkpoint.modified_at) || "–"}</td>
                         <td onClick={(event) => event.stopPropagation()}>
                           <div className="row-actions">
@@ -246,10 +249,35 @@ export function CheckpointsPage() {
             if (renaming && openName === renaming.name) setOpenName("");
             await loadList();
           }} />
+        {/* closing refreshes the list: results may have been deleted inside, and the badges count them */}
         {openName && <CheckpointView name={openName} projectId={project.id} canEvaluate={project.acceptsNewAssets}
-          onClose={() => setOpenName("")} />}
+          onClose={() => { setOpenName(""); void loadList(); }} />}
       </main>
     </>
+  );
+}
+
+/** Which checkpoints have been evaluated and which visualised, readable at a glance in the list. */
+function ResultBadges({ checkpoint }: { checkpoint: CheckpointEntry }) {
+  const evaluations = checkpoint.evaluation_count ?? 0;
+  const visualizations = checkpoint.visualization_count ?? 0;
+  if (!evaluations && !visualizations) return <span className="muted">–</span>;
+  const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+  return (
+    <span className="result-badges">
+      {evaluations > 0 && (
+        <span className="badge b-ok result-badge" data-tip="Evaluated" tabIndex={0} aria-label={`Evaluated: ${plural(evaluations, "saved evaluation")}`}
+          data-tip-hint={`${plural(evaluations, "saved evaluation")}. Open the checkpoint to see the metrics.`}>
+          <Icon name="chart" size={13} className="" />{evaluations}
+        </span>
+      )}
+      {visualizations > 0 && (
+        <span className="badge b-info result-badge" data-tip="Visualised" tabIndex={0} aria-label={`Visualised: ${plural(visualizations, "saved visualisation")}`}
+          data-tip-hint={`${plural(visualizations, "saved visualisation")}. Open the checkpoint to see the pictures.`}>
+          <Icon name="eye" size={13} className="" />{visualizations}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -258,6 +286,8 @@ function CheckpointView({ name, projectId, canEvaluate, onClose }: {
 }) {
   const project = useProject();
   const confirm = useConfirm();
+  const toast = useToast();
+  const { user } = useAuth();
   const [detail, setDetail] = useState<CheckpointDetail | null>(null);
   const [detailError, setDetailError] = useState("");
   const [ready, setReady] = useState<ReadyDataset[] | null>(null);
@@ -387,6 +417,18 @@ function CheckpointView({ name, projectId, canEvaluate, onClose }: {
     }
   }, 3000);
 
+  async function removeEvaluation(run: string) {
+    if (!await confirm({ title: `Delete ${run}?`, message: "Its metrics and settings are removed from the server. This cannot be undone.",
+      confirmLabel: "Delete", danger: true })) return;
+    try {
+      await api(`/api/projects/${projectId}/checkpoints/${encodeURIComponent(name)}/evaluations/${run}`, { method: "DELETE" });
+      toast(`${run} deleted`);
+      await loadDetail(true);
+    } catch (error) {
+      setEvalError(errorMessage(error));
+    }
+  }
+
   async function start(event: FormEvent) {
     event.preventDefault();
     setEvalError("");
@@ -453,11 +495,6 @@ function CheckpointView({ name, projectId, canEvaluate, onClose }: {
   return (
     <Modal id="detail-view" open onClose={onClose} title={detail?.name ?? name}
       meta={detail ? `${detail.path} · ${formatBytes(detail.size_bytes)} · ${formatDate(detail.modified_at)}` : ""}>
-      <p>
-        <a className="button-link secondary" id="download-checkpoint" href={checkpointDownloadUrl(projectId, name)} download={name}>
-          Download checkpoint{detail ? ` (${formatBytes(detail.size_bytes)})` : ""}
-        </a>
-      </p>
       <section className="card" aria-labelledby="dataset-heading">
         <h2 id="dataset-heading">Training dataset</h2>
         <div id="training-dataset">{detailError || (!detail ? "Loading…" : <TrainingDataset detail={detail} />)}</div>
@@ -468,7 +505,7 @@ function CheckpointView({ name, projectId, canEvaluate, onClose }: {
       </section>
       <section className="card" aria-labelledby="metrics-heading">
         <h2 id="metrics-heading">Metrics</h2>
-        <div id="metrics">{detail && <Metrics evaluations={detail.evaluations} />}</div>
+        <div id="metrics">{detail && <Metrics evaluations={detail.evaluations} onDelete={user?.isAdmin ? removeEvaluation : undefined} />}</div>
       </section>
       <section className="card" aria-labelledby="evaluation-heading">
         <h2 id="evaluation-heading">Evaluation</h2>
@@ -675,7 +712,7 @@ function CategoryTable({ metrics }: { metrics: Record<string, unknown> }) {
   );
 }
 
-function Metrics({ evaluations }: { evaluations: SavedEvaluation[] }) {
+function Metrics({ evaluations, onDelete }: { evaluations: SavedEvaluation[]; onDelete?: (run: string) => void }) {
   if (!evaluations?.length) return <p className="meta">No evaluation has been saved for this checkpoint yet.</p>;
   return (
     <>
@@ -685,7 +722,13 @@ function Metrics({ evaluations }: { evaluations: SavedEvaluation[] }) {
         const when = formatDate(evaluation.created_at_utc);
         return (
           <article className="metric-block" key={`${evaluation.label}-${evaluation.created_at_utc}`}>
-            <h3>{evaluation.label}{when ? ` · ${when}` : ""}</h3>
+            <div className="metric-head">
+              <h3>{evaluation.label}{when ? ` · ${when}` : ""}</h3>
+              {onDelete && evaluation.run && (
+                <IconButton icon="trash" danger label={`Delete ${evaluation.run}`} tip="Delete evaluation"
+                  hint="Remove its metrics and settings from the server." onClick={() => onDelete(evaluation.run!)} />
+              )}
+            </div>
             {evaluation.dataset_path && <p className="meta">{evaluation.dataset_path}</p>}
             <PostprocessNote metrics={metrics} />
             {typeof metrics.reason === "string" && <p className="meta">{metrics.reason}</p>}

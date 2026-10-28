@@ -393,11 +393,13 @@ pre {
 
 .detail-grid dd { margin: 0; overflow-wrap: anywhere; }
 
-.metric-block { margin-top: 16px; }
+.metric-block { margin-top: 16px; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--card, #fff); }
 
 .metric-block:first-child { margin-top: 0; }
 
-.metric-block h3 { margin: 0 0 8px; font-size: 16px; }
+.metric-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+
+.metric-block h3 { margin: 0; font-size: 16px; }
 
 .metric-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 

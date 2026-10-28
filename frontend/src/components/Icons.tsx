@@ -43,6 +43,8 @@ const PATHS = {
     </>
   ),
   layers: <><path d="M12 2.5l9 5-9 5-9-5z" /><path d="M3 12.5l9 5 9-5" /><path d="M3 17.5l9 5 9-5" /></>,
+  chart: <><path d="M4 20V4" /><path d="M4 20h16" /><path d="M8 16v-4M12 16V8M16 16v-6" /></>,
+  eye: <><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>,
   sort: <><path d="M7 4v16M7 20l-3-3M7 20l3-3" /><path d="M17 20V4M17 4l-3 3M17 4l3 3" /></>,
   chevleft: <path d="M15 18l-6-6 6-6" />,
   chevright: <path d="M9 6l6 6-6 6" />,

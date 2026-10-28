@@ -3,10 +3,8 @@ import { Link, NavLink, useMatch } from "react-router";
 import { useAuth } from "../app/auth";
 import { projectPath, useCurrentProject } from "../app/project";
 import { OctomiroLogo } from "./Brand";
+import { initials } from "./Avatar";
 import { Icon, type IconName } from "./Icons";
-
-const initials = (name: string) =>
-  name.split(/[\s._@-]+/).filter(Boolean).slice(0, 2).map((word) => word[0].toUpperCase()).join("") || "?";
 
 function Item({ to, icon, label }: { to: string; icon: IconName; label: string }) {
   return (

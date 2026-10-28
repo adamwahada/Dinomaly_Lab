@@ -189,3 +189,35 @@ def test_visualizations_follow_a_renamed_checkpoint(admin, client, world):
     picture = client.get("/api/visualization-image", params={"project_id": world["id"], "checkpoint": "Best.pth",
                                                              "name": "visualization_v1", "panel": "00001_a.jpg"})
     assert picture.status_code == 200
+
+
+def make_evaluation(world, name="evaluation_v1"):
+    folder = world["root"] / "checkpoints/evaluations/model" / name
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text("{}")
+    (folder / "metrics.json").write_text(json.dumps({"Sample_AUROC": 0.7, "created_at_utc": "2026-10-28T10:00:00Z"}))
+    return folder
+
+
+def test_an_evaluation_is_deleted_by_an_administrator_only_and_not_while_it_is_written(app, client, admin, world):
+    keep, folder = make_evaluation(world, "evaluation_v1"), make_evaluation(world, "evaluation_v2")
+    run = make_run(world)                                                                  # a visualisation of the same checkpoint
+    params = {"project_id": world["id"], "name": "model.pth"}
+    runs = {item["label"]: item.get("run") for item in client.get("/api/checkpoint", params=params).json()["evaluations"]}
+    assert runs == {"evaluation_v1": "evaluation_v1", "evaluation_v2": "evaluation_v2"}   # each one says which run it is
+    url = f"/api/projects/{world['id']}/checkpoints/model.pth/evaluations/evaluation_v2"
+    assert client.delete(url).status_code == 403 and folder.is_dir()
+    with transaction(app.state.sessions) as session:
+        session.add(EvaluationJob(project_id=world["id"], status="running", kind="evaluation", checkpoint="/x", checkpoint_name="model.pth",
+                                  dataset_path="/x", output_dir=str(folder), log_path="/x", started_at=datetime.now(timezone.utc)))
+    assert admin.delete(url).status_code == 409 and folder.is_dir()
+    with transaction(app.state.sessions) as session:
+        session.query(EvaluationJob).delete()
+    done = admin.delete(url)
+    assert done.status_code == 200 and done.json()["files"] == 2 and not folder.exists()
+    assert keep.is_dir() and run.is_dir()                                                  # nothing else is touched
+    assert admin.delete(url).status_code == 404
+    for name in ("visualization_v1", "../model", "evaluation_v1/../x", "evaluation_v9", "evaluation_vx"):
+        assert admin.delete(f"/api/projects/{world['id']}/checkpoints/model.pth/evaluations/{name}").status_code == 404, name
+    assert admin.delete(f"/api/projects/{world['other']}/checkpoints/model.pth/evaluations/evaluation_v1").status_code == 404   # not this project's
+    assert keep.is_dir()
