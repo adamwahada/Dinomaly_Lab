@@ -6,7 +6,7 @@ Three Compose services, one HTTPS origin:
 | --- | --- | --- |
 | `proxy` | `deploy/Dockerfile.frontend` (nginx + React build) | Terminates TLS on the published port, serves the app, forwards `/api` to the backend. The only published port. |
 | `backend` | `deploy/Dockerfile.backend` (CUDA, Python 3.12.3) | FastAPI on port 8000 inside the network. Starts training/evaluation workers as child processes on the GPU. |
-| `postgres` | `postgres:16-alpine` | Accounts, login sessions, clients and projects, queue, jobs, session tags. Data in the `pgdata` volume. |
+| `postgres` | `postgres:16.14-alpine` | Accounts, login sessions, clients and projects, queue, jobs, session tags. Data in the `pgdata` volume. |
 | `runner` | same image as `backend`, `python -m training.runner` | Runs the trainings and evaluations the backend schedules (`workers.mode: runner` in the YAML), so restarting the backend does not stop them. |
 
 Server-local files live **outside the repository**, in `/etc/dinomaly/`

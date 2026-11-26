@@ -114,8 +114,8 @@ def test_a_training_sized_process_does_not_shrink_what_the_gpu_can_offer(monkeyp
 
 @pytest.fixture()
 def training(client, admin, data_root):
-    project = create_project(admin, "Globex", "pcb_demo")
-    root = data_root / "Globex/pcb_demo"
+    project = create_project(admin, "Globex", "demo_project")
+    root = data_root / "Globex/demo_project"
     make_ready_dataset(root / "datasets", "DS")
     return {"id": project["id"], "dataset": str(root / "datasets/DS")}
 

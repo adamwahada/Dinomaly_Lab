@@ -63,9 +63,9 @@ def runner(app, settings, spawned):
 
 @pytest.fixture()
 def project(admin, data_root):
-    created = create_project(admin, "Globex", "pcb_demo")
-    make_ready_dataset(data_root / "Globex/pcb_demo/datasets", "DS")
-    return {"id": created["id"], "dataset": str(data_root / "Globex/pcb_demo/datasets/DS")}
+    created = create_project(admin, "Globex", "demo_project")
+    make_ready_dataset(data_root / "Globex/demo_project/datasets", "DS")
+    return {"id": created["id"], "dataset": str(data_root / "Globex/demo_project/datasets/DS")}
 
 
 def start_training(client, project) -> str:
@@ -104,7 +104,7 @@ def test_the_backend_only_schedules_and_the_runner_starts_the_worker(app, client
     started = spawned[0]
     assert started["args"][-3:] == ["training.workers.train_worker", "--job-id", job_id]
     assert started["start_new_session"] is True
-    assert started["env"]["DINOMALY_CHECKPOINT_ROOT"].endswith("Globex/pcb_demo/checkpoints")
+    assert started["env"]["DINOMALY_CHECKPOINT_ROOT"].endswith("Globex/demo_project/checkpoints")
     claimed = row(app, job_id)
     assert claimed["runner_id"] == "runner-test" and claimed["heartbeat_at"] is not None and claimed["pid"] == os.getpid()
     runner.tick()
@@ -272,7 +272,7 @@ def test_deleting_the_running_experiment_waits_for_the_process_to_end(app, clien
 # -- evaluations --------------------------------------------------------------------------------------------
 
 def test_evaluations_are_run_and_stopped_by_the_runner_too(app, client, project, runner, spawned, data_root):
-    output = data_root / "Globex/pcb_demo/checkpoints/evaluations/m/evaluation_v1"
+    output = data_root / "Globex/demo_project/checkpoints/evaluations/m/evaluation_v1"
     output.mkdir(parents=True)
     with transaction(app.state.sessions) as session:
         job = EvaluationJob(project_id=project["id"], status="starting", checkpoint="/x/m.pth", checkpoint_name="m.pth",

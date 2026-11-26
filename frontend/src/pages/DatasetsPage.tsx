@@ -9,10 +9,14 @@ import { useAssetDelete } from "../lib/useAssetDelete";
 import { CloneDialog } from "../components/CloneDialog";
 import { ConvertDialog, MODE_LABEL } from "../components/ConvertDialog";
 import { DatasetCheckpoints } from "../components/DatasetCheckpoints";
+import { DatasetTrash } from "../components/DatasetTrash";
 import { DatasetUploadDialog } from "../components/DatasetUpload";
 import { MergeDialog } from "../components/MergeDialog";
 import { RenameDialog, type RenameTarget } from "../components/RenameDialog";
 import { ArchivedNotice, scoped, useProject } from "../app/project";
+import { ImageDeleteDialog } from "../components/ImageDeleteDialog";
+import { ImageHistory } from "../components/ImageHistory";
+import { ImageMoveDialog, type EditItem } from "../components/ImageMoveDialog";
 import { Modal } from "../components/Modal";
 import { Icon, IconButton } from "../components/Icons";
 import { usePaging } from "../components/Pager";
@@ -53,6 +57,14 @@ export function DatasetsPage() {
   const [merging, setMerging] = useState<string[] | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const [uploading, setUploading] = useState(false);
+  // Editing images: the ones ticked in the grid, and the dialogs for moving, deleting, the deleted box and the history.
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [moving, setMoving] = useState<EditItem[] | null>(null);
+  const [deleting, setDeleting] = useState<EditItem[] | null>(null);
+  const [boxOpen, setBoxOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const lastPicked = useRef<number | null>(null);
   const listingRef = useRef<string | null>(null);
 
   const latest = useLatest();
@@ -163,6 +175,59 @@ export function DatasetsPage() {
   const atImages = Boolean(listing) && folders.length === 0 && allImages.length > 0;
   const hasMasks = Boolean(listing?.anomaly_review?.count);
 
+  // Editing the images of the folder shown (move, delete): only inside one image group of a ready dataset, and not in an
+  // archived project. The deleted box and the history belong to the dataset, wherever inside it you are.
+  const edit = listing?.image_edit ?? null;
+  const canEditImages = Boolean(edit) && project.acceptsNewAssets;
+  const selectMode = canEditImages && selecting;
+  const datasetName = edit?.dataset ?? (listing && listing.relative && (listing.ready || listing.inside_ready)
+    ? (listing.inside_ready ?? listing.relative).split("/")[0] : null);
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+  const toItem = (image: DatasetImage): EditItem => ({ relative: image.relative, name: image.name });
+  const selectedItems = useMemo(() => allImages.filter((image) => selectedSet.has(image.relative)).map(toItem), [allImages, selectedSet]);
+  // Another folder: nothing stays ticked. After a reload only the images still there stay ticked.
+  useEffect(() => { setSelecting(false); setSelected([]); lastPicked.current = null; }, [listing?.relative, reviewMode]);
+  useEffect(() => {
+    setSelected((now) => {
+      const here = new Set(allImages.map((image) => image.relative));
+      const kept = now.filter((relative) => here.has(relative));
+      return kept.length === now.length ? now : kept;
+    });
+  }, [allImages]);
+  useEffect(() => { setBoxOpen(false); setHistoryOpen(false); }, [datasetName]);
+  useEffect(() => { if (!canEditImages) { setSelecting(false); setSelected([]); } }, [canEditImages]);
+
+  /** A click on a tile in select mode: toggles it; with Shift, everything from the last one clicked. */
+  function pick(index: number, shift: boolean) {
+    const image = images[index];
+    if (!image) return;
+    if (shift && lastPicked.current !== null) {
+      const [from, to] = [lastPicked.current, index].sort((a, b) => a - b);
+      const range = images.slice(from, to + 1).map((item) => item.relative);
+      setSelected((now) => [...new Set([...now, ...range])]);
+    } else {
+      setSelected((now) => (now.includes(image.relative) ? now.filter((item) => item !== image.relative) : [...now, image.relative]));
+    }
+    lastPicked.current = index;
+  }
+  const selectMany = (list: DatasetImage[]) => setSelected((now) => [...new Set([...now, ...list.map((image) => image.relative)])]);
+
+  /** An edit went through: show what happened, and reload the folder in place. If the viewer was open on one of the
+   * images, it moves on to the next one that is still there (or closes when none is left). */
+  async function edited(message: string, warning: string, acted: EditItem[] | null) {
+    const gone = new Set((acted ?? []).map((item) => item.relative));
+    if (current && gone.has(current.relative)) {
+      const at = imageIndex ?? 0;
+      const next = [...images.slice(at + 1), ...images.slice(0, at).reverse()].find((image) => !gone.has(image.relative));
+      if (next) viewing.current = imageKey(next);
+      else setImageIndex(null);
+    }
+    setSelected([]);
+    toast(message);
+    if (warning) toast(warning, { tone: "warn", timeout: 9000 });
+    await refresh();
+  }
+
   function up() {
     if (!listing) return;
     setImageQuery("");
@@ -194,6 +259,20 @@ export function DatasetsPage() {
   }, [images]); // eslint-disable-line react-hooks/exhaustive-deps
   // Whatever was selected before moving to another picture goes with it.
   useEffect(() => { window.getSelection()?.removeAllRanges(); }, [imageIndex]);
+
+  // Deleted box and history of the dataset (the count is known where the folder shown is an image group).
+  const datasetTools = datasetName ? (
+    <>
+      <button type="button" className="secondary small" id="open-trash" onClick={() => setBoxOpen(true)}
+        data-tip="Deleted box" data-tip-hint="Images taken out of this dataset wait here until they are restored or wiped.">
+        <Icon name="trash" size={15} className="icon" /> Deleted box{edit ? ` (${edit.trash})` : ""}
+      </button>
+      <button type="button" className="secondary small" id="open-history" onClick={() => setHistoryOpen(true)}
+        data-tip="Image history" data-tip-hint="Who moved or deleted which image, from where to where.">
+        <Icon name="history" size={15} className="icon" /> History
+      </button>
+    </>
+  ) : null;
 
   return (
     <>
@@ -228,21 +307,22 @@ export function DatasetsPage() {
                   <Icon name="filter" size={17} className="" />
                 </button>
               )}
+              {!topLevel && allImages.length === 0 && datasetTools}
               {hasMasks && !reviewMode && listing?.anomaly_review && (
-                <button id="review-anomalies" type="button"
+                <button id="review-anomalies" type="button" className="small"
                   onClick={() => load(listing.anomaly_review?.dataset_relative || listing.relative, true)}>
                   Review anomalies ({listing.anomaly_review.count})
                 </button>
               )}
               {canMerge && (
-                <button type="button" id="merge-datasets" className="secondary" disabled={chosenHere.length < 2}
+                <button type="button" id="merge-datasets" className="secondary small" disabled={chosenHere.length < 2}
                   title={chosenHere.length < 2 ? "Tick two or more datasets in the list to merge them" : `Merge the ${chosenHere.length} chosen datasets`}
                   onClick={() => setMerging(chosenHere)}>
                   Merge{chosenHere.length ? ` (${chosenHere.length})` : ""}
                 </button>
               )}
               {topLevel && (
-                <button type="button" id="upload-dataset" disabled={!project.acceptsNewAssets}
+                <button type="button" id="upload-dataset" className="small" disabled={!project.acceptsNewAssets}
                   title={project.acceptsNewAssets ? "Upload a zip, images or a folder" : "This project is archived"}
                   onClick={() => setUploading(true)}>Upload dataset</button>
               )}
@@ -385,14 +465,54 @@ export function DatasetsPage() {
               </span>
             )}
             search={imageQuery} onSearch={setImageQuery} searchLabel="Search images by name" searchPlaceholder="Search images"
+            actions={(canEditImages || datasetTools) ? (
+              <>
+                {canEditImages && (
+                  <button type="button" className="secondary small" id="select-images" aria-pressed={selectMode}
+                    data-tip="Select images" data-tip-hint="Tick several images to move or delete them together."
+                    onClick={() => { setSelecting(!selecting); if (selecting) setSelected([]); lastPicked.current = null; }}>
+                    <Icon name="check" size={15} className="icon" /> {selectMode ? "Done" : "Select"}
+                  </button>
+                )}
+                {datasetTools}
+              </>
+            ) : undefined}
+            filters={selectMode ? (
+              <div className="select-bar" id="select-bar">
+                <strong id="select-count" aria-live="polite">{selected.length} selected</strong>
+                <button type="button" className="secondary small" disabled={imageRows.length === 0} onClick={() => selectMany(imageRows)}>
+                  Select this page
+                </button>
+                <button type="button" className="secondary small" disabled={images.length === 0} onClick={() => selectMany(images)}>
+                  Select all {images.length}{imageQuery.trim() ? " matching" : ""}
+                </button>
+                <button type="button" className="secondary small" disabled={selected.length === 0}
+                  onClick={() => { setSelected([]); lastPicked.current = null; }}>Clear</button>
+                <span className="select-bar-end">
+                  <button type="button" id="selection-move" className="small" disabled={selected.length === 0}
+                    onClick={() => setMoving(selectedItems)}>
+                    <Icon name="move" size={15} className="icon" /> Move to…
+                  </button>
+                  <button type="button" id="selection-delete" className="danger small" disabled={selected.length === 0}
+                    onClick={() => setDeleting(selectedItems)}>
+                    <Icon name="trash" size={15} className="icon" /> Delete
+                  </button>
+                </span>
+              </div>
+            ) : undefined}
             note={truncated || undefined} paging={imagePaging} pageSizes={[24, 48, 96, 200]}>
             {images.length === 0 ? <p className="table-empty">No image matches this search.</p> : (
               <div className="image-grid" id="image-grid">
                 {imageRows.map((image, offset) => {
                   const index = imagePaging.page * imagePaging.size + offset;
+                  const picked = selectedSet.has(image.relative);
                   return (
-                    <button key={image.relative + (image.mask_relative ?? "")} type="button" onClick={() => setImageIndex(index)}>
+                    <button key={image.relative + (image.mask_relative ?? "")} type="button"
+                      className={selectMode ? `selectable${picked ? " selected" : ""}` : undefined}
+                      role={selectMode ? "checkbox" : undefined} aria-checked={selectMode ? picked : undefined}
+                      onClick={(event) => (selectMode ? pick(index, event.shiftKey) : setImageIndex(index))}>
                       <img src={imageUrl(image, project.id)} alt={image.name} loading="lazy" />
+                      {selectMode && <i className="tile-check" aria-hidden="true">{picked && <Icon name="check" size={14} className="" />}</i>}
                       <span>{image.name}</span>
                     </button>
                   );
@@ -416,6 +536,13 @@ export function DatasetsPage() {
           onDone={async (message) => { toast(message); setChosen([]); await load(listing?.relative ?? ""); }} />
         <DatasetCheckpoints folder={trained} project={project} onClose={() => setTrained(null)} />
         <DatasetUploadDialog open={uploading} project={project} onClose={() => setUploading(false)} />
+        <ImageMoveDialog items={moving} edit={edit} project={project} onClose={() => setMoving(null)}
+          onDone={(message, warning) => edited(message, warning, moving)} />
+        <ImageDeleteDialog items={deleting} edit={edit} project={project} onClose={() => setDeleting(null)}
+          onDone={(message, warning) => edited(message, warning, deleting)} />
+        <DatasetTrash open={boxOpen} dataset={datasetName} project={project} isAdmin={remove.isAdmin} canChange={project.acceptsNewAssets}
+          onClose={() => setBoxOpen(false)} onChanged={refresh} />
+        <ImageHistory open={historyOpen} dataset={datasetName} project={project} refreshKey={listing} onClose={() => setHistoryOpen(false)} />
 
         <section className="card" id="dataset-detail">
           {!error && listing ? <Detail listing={listing} /> : null}
@@ -443,6 +570,16 @@ export function DatasetsPage() {
               <img id="image-full" src={imageUrl(current, project.id)} alt={current.name} draggable={false} />
               <button className="icon-button" type="button" aria-label="Next image" disabled={imageIndex === images.length - 1}
                 onClick={() => setImageIndex(imageIndex + 1)}><NextIcon /></button>
+            </div>
+          )}
+          {current && canEditImages && (
+            <div className="image-tools">
+              <button type="button" id="viewer-move" onClick={() => setMoving([toItem(current)])}>
+                <Icon name="move" size={15} className="icon" /> Move to…
+              </button>
+              <button type="button" id="viewer-delete" className="danger" onClick={() => setDeleting([toItem(current)])}>
+                <Icon name="trash" size={15} className="icon" /> Delete
+              </button>
             </div>
           )}
         </Modal>

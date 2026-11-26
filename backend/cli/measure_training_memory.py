@@ -6,9 +6,9 @@ makes the allocator remember earlier, larger settings and lowers the peaks by ab
 nvidia-smi shows it. It only runs while the platform is completely idle, waits for that, and stops within a second (freeing
 the GPU) if a training or evaluation appears.
 
-    python -m tools.gpu.measure_training_memory measure grid.jsonl                   # the whole grid (about 1 hour)
-    python -m tools.gpu.measure_training_memory measure check.jsonl --backbone dinov2reg_vit_base_14 --crop 490 --batch 12
-    python -m tools.gpu.measure_training_memory table grid.jsonl                     # the TRAINING_PEAK_MIB literal
+    python -m backend.cli.measure_training_memory measure grid.jsonl                   # the whole grid (about 1 hour)
+    python -m backend.cli.measure_training_memory measure check.jsonl --backbone dinov2reg_vit_base_14 --crop 490 --batch 12
+    python -m backend.cli.measure_training_memory table grid.jsonl                     # the TRAINING_PEAK_MIB literal
 
 Settings that run out of memory are recorded with `"ok": false` and end that crop size's row (larger batches cannot fit).
 """
@@ -127,7 +127,7 @@ def measure(args) -> int:
         for backbone, (crops, batches) in settings.items():
             for crop in crops:
                 for batch in batches:
-                    command = [sys.executable, "-m", "tools.gpu.measure_training_memory", "one", backbone, str(crop), str(batch)]
+                    command = [sys.executable, "-m", "backend.cli.measure_training_memory", "one", backbone, str(crop), str(batch)]
                     done = subprocess.run(command + (["--no-database-check"] if args.no_database_check else []),
                                           capture_output=True, text=True, cwd=REPO)
                     line = next((l for l in done.stdout.splitlines() if l.startswith("{")), "")

@@ -18,7 +18,7 @@ from test_deletes import add_job
 
 @pytest.fixture()
 def world(app, client, admin, data_root):
-    pcb = create_project(admin, "Globex", "pcb_demo")
+    pcb = create_project(admin, "Globex", "demo_project")
     initech = create_project(admin, "Initech", "line")
     watcher = app.state.change_watcher
     watcher.scan()  # the first look only records the state
@@ -37,7 +37,7 @@ def test_nothing_changed_means_no_events_and_the_first_look_only_records(world):
 
 
 def test_datasets_made_by_the_api_or_the_terminal_are_announced(world, client, data_root):
-    datasets = data_root / "Globex/pcb_demo/datasets"
+    datasets = data_root / "Globex/demo_project/datasets"
     make_ready_dataset(datasets, "from_terminal")
     (datasets / ".upload-0123456789abcdef").mkdir()           # an upload in progress is not a dataset yet
     changes = world["watcher"].scan()
@@ -53,7 +53,7 @@ def test_datasets_made_by_the_api_or_the_terminal_are_announced(world, client, d
 
 
 def test_a_checkpoint_is_created_then_ready_once_it_stops_changing(world, data_root, app):
-    checkpoints = data_root / "Globex/pcb_demo/checkpoints"
+    checkpoints = data_root / "Globex/demo_project/checkpoints"
     now = [time.time()]
     world["watcher"].clock = lambda: now[0]
     path = make_checkpoint(checkpoints / "fresh.pth")
@@ -69,7 +69,7 @@ def test_a_checkpoint_is_created_then_ready_once_it_stops_changing(world, data_r
 
 
 def test_the_checkpoint_list_says_whether_a_file_is_ready(world, client, data_root):
-    checkpoints = data_root / "Globex/pcb_demo/checkpoints"
+    checkpoints = data_root / "Globex/demo_project/checkpoints"
     make_checkpoint(checkpoints / "saving.pth")
     old = make_checkpoint(checkpoints / "done.pth")
     os.utime(old, (time.time() - 60, time.time() - 60))
@@ -79,7 +79,7 @@ def test_the_checkpoint_list_says_whether_a_file_is_ready(world, client, data_ro
 
 
 def test_archive_marks_tags_runs_and_evaluations_are_announced(world, app, client, data_root):
-    checkpoints = data_root / "Globex/pcb_demo/checkpoints"
+    checkpoints = data_root / "Globex/demo_project/checkpoints"
     old = make_checkpoint(checkpoints / "model.pth")
     os.utime(old, (time.time() - 60, time.time() - 60))
     world["watcher"].scan()

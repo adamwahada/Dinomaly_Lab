@@ -13,6 +13,7 @@ import { usePaging } from "../components/Pager";
 import { TableCard } from "../components/TableCard";
 import { useConfirm } from "../components/ConfirmDialog";
 import { GpuSummary } from "../components/GpuSummary";
+import { PostprocessFields, PostprocessNote, usePostprocess } from "../components/PostprocessFields";
 import { Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
 import { RenameDialog, type RenameTarget } from "../components/RenameDialog";
@@ -60,7 +61,6 @@ export function matchesDate(checkpoint: CheckpointEntry, from: string, to: strin
 
 type StatusFilter = "active" | "archived" | "all";
 
-interface YoloModel { name: string; size_bytes: number; classes: string[] | null }
 const NO_DATASET = "__none__";
 
 export function CheckpointsPage() {
@@ -298,15 +298,8 @@ function CheckpointView({ name, projectId, canEvaluate, onClose }: {
   const [job, setJob] = useState<EvaluationJob | null>(null);
   const [, setTrainingActive] = useState(false);
   // Post-processing of the anomaly map (optional, chosen per run): what to keep before the image is scored.
-  const [zonesOnly, setZonesOnly] = useState(false);
-  const [yoloModels, setYoloModels] = useState<YoloModel[] | null>(null);
-  const [yoloError, setYoloError] = useState("");
-  const [yoloModel, setYoloModel] = useState("");
-  const [confidence, setConfidence] = useState("0.40");
-  const [keptClasses, setKeptClasses] = useState<string[]>([]);
-  const [ignoreGreen, setIgnoreGreen] = useState(false);
-  const [closing, setClosing] = useState("3");
-  const [iterations, setIterations] = useState("2");
+  const post = usePostprocess(projectId);
+  const zonesOnly = post.zonesOnly;
   const [readiness, setReadiness] = useState<{ ready: boolean; reason: string } | null>(null);
   const loadReadiness = useCallback(async () => {
     try {
@@ -319,27 +312,6 @@ function CheckpointView({ name, projectId, canEvaluate, onClose }: {
   useEffect(() => { void loadReadiness(); }, [loadReadiness]);
   usePolling(() => void loadReadiness(), 5000);
   useLive((event) => event.type.startsWith("training.") || event.type.startsWith("evaluation."), () => void loadReadiness());
-  useEffect(() => {
-    if (!zonesOnly || yoloModels !== null) return;
-    void (async () => {
-      try {
-        setYoloModels((await api<{ models: YoloModel[] }>(scoped("/api/yolo-models", projectId))).models);
-        setYoloError("");
-      } catch (error) {
-        setYoloError(errorMessage(error));
-      }
-    })();
-  }, [zonesOnly, yoloModels, projectId]);
-  const chosenModel = yoloModels?.find((model) => model.name === yoloModel);
-  function chooseModel(modelName: string) {
-    setYoloModel(modelName);
-    const classes = yoloModels?.find((model) => model.name === modelName)?.classes ?? [];
-    const withoutCode = classes.filter((item) => !/data_?matrix/i.test(item));   // every class but the DataMatrix code, as the script does
-    setKeptClasses(withoutCode.length ? withoutCode : classes);
-  }
-  function toggleClass(item: string, on: boolean) {
-    setKeptClasses((current) => (on ? [...current, item] : current.filter((other) => other !== item)));
-  }
   const [evalError, setEvalError] = useState("");
   const [statusError, setStatusError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -435,15 +407,7 @@ function CheckpointView({ name, projectId, canEvaluate, onClose }: {
     if (!dataset) return;
     setSubmitting(true);
     try {
-      const radius = Number(closing);
-      const repeat = Number(iterations);
-      const postprocess = zonesOnly || ignoreGreen
-        ? {
-          zones: zonesOnly ? { model: yoloModel, confidence: Number(confidence), classes: orderedClasses } : false,
-          green: ignoreGreen,
-          closing_radius: Number.isInteger(radius) ? radius : 3,
-          closing_iterations: Number.isInteger(repeat) ? repeat : 2,
-        } : undefined;
+      const postprocess = post.options();
       const payload = await api<{ job: EvaluationJob }>("/api/evaluate", {
         method: "POST", body: { project_id: projectId, checkpoint: name, dataset_path: dataset, postprocess },
       });
@@ -479,13 +443,12 @@ function CheckpointView({ name, projectId, canEvaluate, onClose }: {
     ? `${job.checkpoint_name} (${job.project.client_name} / ${job.project.name})` : job?.checkpoint_name;
   // The server decides from measured memory: an evaluation may run next to a training when it fits with a margin.
   const gpuWait = readiness && !readiness.ready ? readiness.reason : "";
-  const orderedClasses = (chosenModel?.classes ?? []).filter((item) => keptClasses.includes(item));
-  const zonesMissing = zonesOnly && (!chosenModel || !orderedClasses.length);
+  const zonesMissing = post.zonesMissing;
   const blocked = !canEvaluate || Boolean(gpuWait) || !readiness || runningHere || runningElsewhere || !dataset || submitting || zonesMissing;
   const startTitle = !canEvaluate ? "This project is archived."
     : runningElsewhere ? `${visualizing ? "A visualization" : "An evaluation"} is already running for ${elsewhereLabel}.`
     : gpuWait || (!dataset ? "Choose a ready dataset."
-      : zonesMissing ? "Choose the YOLO model that finds the zones, and at least one class to keep." : "Run evaluation on this checkpoint");
+      : zonesMissing ? "Choose the YOLO model that finds the zones, at least one class to keep and how many of its boxes count (1 to 20)." : "Run evaluation on this checkpoint");
   const statusText = statusError || (!job || visualizing || (!mine && !isActive(job)) ? ""
     : !mine ? `An evaluation is already running for ${elsewhereLabel}.`
       : job.status === "failed" ? job.error || "Evaluation failed."
@@ -520,69 +483,11 @@ function CheckpointView({ name, projectId, canEvaluate, onClose }: {
               </option>
             ))}
           </select>
-          <fieldset className="postprocess" id="eval-postprocess" disabled={runningHere || runningElsewhere}>
-            <legend>Post-processing <span className="meta">(optional)</span></legend>
-            <label className="check">
-              <input type="checkbox" id="pp-zones" checked={zonesOnly} onChange={(event) => setZonesOnly(event.target.checked)} />
-              Keep anomalies only inside the zones
-            </label>
-            {zonesOnly && (
-              <div className="pp-sub" id="pp-yolo">
-                <label htmlFor="pp-yolo-model">YOLO model that finds the zones
-                  <select id="pp-yolo-model" value={yoloModel} onChange={(event) => chooseModel(event.target.value)}>
-                    <option value="">{yoloModels === null && !yoloError ? "Loading the YOLO models…" : "Choose a YOLO model"}</option>
-                    {(yoloModels ?? []).map((model) => (
-                      <option key={model.name} value={model.name} disabled={!model.classes}>
-                        {model.name}{model.classes ? ` · ${model.classes.join(", ")}` : " · cannot be read"}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {yoloError && <p className="warn" role="alert">{yoloError}</p>}
-                {yoloModels && !yoloModels.length && (
-                  <p className="meta" id="pp-yolo-none">This project has no YOLO model yet: put its .pt files in its yolo_models folder.</p>
-                )}
-                <label className="pp-radius" htmlFor="pp-confidence">YOLO confidence (0.01 to 0.99)
-                  <input id="pp-confidence" type="number" min={0.01} max={0.99} step={0.01} value={confidence}
-                    onChange={(event) => setConfidence(event.target.value)} />
-                </label>
-                {chosenModel?.classes && (
-                  <div className="pp-classes" id="pp-classes" role="group" aria-label="Classes to keep">
-                    <span className="meta">Classes to keep (the others are zeroed on the map)</span>
-                    {chosenModel.classes.map((item) => (
-                      <label className="check" key={item}>
-                        <input type="checkbox" checked={keptClasses.includes(item)} onChange={(event) => toggleClass(item, event.target.checked)} />
-                        {item}
-                      </label>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            <label className="check">
-              <input type="checkbox" id="pp-green" checked={ignoreGreen} onChange={(event) => setIgnoreGreen(event.target.checked)} />
-              Ignore anomalies on the green board
-            </label>
-            {ignoreGreen && (
-              <div className="pp-sub">
-                <label className="pp-radius" htmlFor="pp-closing">Closing radius (fills small holes in the green, 0 to 15)
-                  <input id="pp-closing" type="number" min={0} max={15} step={1} value={closing}
-                    onChange={(event) => setClosing(event.target.value)} />
-                </label>
-                <label className="pp-radius" htmlFor="pp-iterations">Closing iterations (1 to 5)
-                  <input id="pp-iterations" type="number" min={1} max={5} step={1} value={iterations}
-                    disabled={closing === "0"} onChange={(event) => setIterations(event.target.value)} />
-                </label>
-              </div>
-            )}
-            <p className="meta" id="pp-note">
-              {zonesOnly || ignoreGreen
-                ? `${zonesOnly ? "YOLO looks for the zones on the whole card; " : ""}the checkpoint runs on the whole image as it is, then ${
-                  zonesOnly ? "the map outside the best zone of each kept class is set to 0" : ""}${zonesOnly && ignoreGreen ? " and " : ""}${
-                  ignoreGreen ? "the map on the green board is set to 0" : ""}. The image score is the top 1% of what is left. For plain RGB datasets.`
-                : "None: the whole map counts, as the checkpoint was trained and evaluated."}
-            </p>
-          </fieldset>
+          <PostprocessFields state={post} disabled={runningHere || runningElsewhere} note={(zones, green) => zones || green
+            ? `${zones ? "YOLO looks for the zones on the whole card; " : ""}the checkpoint runs on the whole image as it is, then ${
+              zones ? "the map outside the best zone of each kept class is set to 0" : ""}${zones && green ? " and " : ""}${
+              green ? "the map on the green board is set to 0" : ""}. The image score is the top 1% of what is left. For plain RGB datasets.`
+            : "None: the whole map counts, as the checkpoint was trained and evaluated."} />
           <p className="meta" id="eval-dataset-note">
             {readyError || (ready && !ready.length
               ? <>No ready dataset in this project yet. Split one on the <Link to={projectPath(projectId, "datasets")}>Datasets</Link> page.</>
@@ -652,36 +557,6 @@ function TrainingDetails({ training }: { training: CheckpointDetail["training"] 
   );
 }
 
-interface SavedPostprocess {
-  label?: string;
-  zones?: false | { model: string; confidence: number; classes: string[]; ignored_classes: string[] };
-  green?: boolean; closing_radius?: number; closing_iterations?: number;
-}
-interface PostprocessSummary {
-  images?: number; zones_found?: number | null; no_zone_full_map?: number | null; ignored_zeroed?: number | null; green_zeroed?: number | null;
-}
-
-/** What post-processing a saved evaluation ran with, and what it did to its images. */
-function PostprocessNote({ metrics }: { metrics: Record<string, unknown> }) {
-  const post = metrics.postprocess as SavedPostprocess | undefined;
-  if (typeof post?.label !== "string") return null;
-  const summary = metrics.postprocess_summary as PostprocessSummary | undefined;
-  const zones = post.zones && typeof post.zones === "object" ? post.zones : null;
-  const done = [
-    zones && summary?.zones_found != null ? `zones found on ${summary.zones_found} of ${summary.images} images` : "",
-    zones && summary?.no_zone_full_map ? `no zone found on ${summary.no_zone_full_map} (their whole map counted)` : "",
-    post.green && summary?.green_zeroed != null ? `green zeroed on ${summary.green_zeroed}` : "",
-  ].filter(Boolean);
-  return (
-    <div className="meta pp-note">
-      <p>Post-processing: {post.label}</p>
-      {zones && <p>YOLO model {zones.model}, confidence {Number(zones.confidence).toFixed(2)}; kept {zones.classes.join(", ")}
-        {zones.ignored_classes.length ? `; ignored ${zones.ignored_classes.join(", ")}` : ""}</p>}
-      {done.length > 0 && <p>{done.join("; ")}</p>}
-    </div>
-  );
-}
-
 /** A multi-class evaluation: the numbers above are the mean over the categories, each category's own are here. */
 function CategoryTable({ metrics }: { metrics: Record<string, unknown> }) {
   const categories = metrics.categories as Record<string, Record<string, unknown>> | undefined;
@@ -730,7 +605,7 @@ function Metrics({ evaluations, onDelete }: { evaluations: SavedEvaluation[]; on
               )}
             </div>
             {evaluation.dataset_path && <p className="meta">{evaluation.dataset_path}</p>}
-            <PostprocessNote metrics={metrics} />
+            <PostprocessNote post={metrics.postprocess} summary={metrics.postprocess_summary} />
             {typeof metrics.reason === "string" && <p className="meta">{metrics.reason}</p>}
             {scores.length > 0 && (
               <div className="metric-grid">

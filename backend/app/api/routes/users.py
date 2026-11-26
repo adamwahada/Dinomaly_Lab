@@ -1,20 +1,14 @@
-"""Account administration (administrators only) and the people list for every member."""
+"""Account administration (administrators only)."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from backend.app.api.dependencies import account_service, acting_admin, current_user, json_object, require_admin
+from backend.app.api.dependencies import account_service, acting_admin, json_object, require_admin
 from backend.app.schemas.auth import NewUser, SettingsPatch, UserPatch
 
 router = APIRouter(prefix="/api", tags=["users"])
-
-
-@router.get("/people")
-def people(request: Request, _user: dict = Depends(current_user)) -> dict:
-    """Names for "created by" labels, deleted accounts included."""
-    return {"people": account_service(request).people()}
 
 
 @router.get("/admin/users")

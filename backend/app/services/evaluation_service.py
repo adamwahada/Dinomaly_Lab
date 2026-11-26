@@ -143,6 +143,9 @@ class EvaluationService:
         mode = str(payload.get("mode") or "")
         if mode not in VISUALIZATION_MODES:
             raise ValueError("Choose what to draw: the heatmap or the red bounding boxes.")
+        post = PostProcess.from_dict(payload.get("postprocess"))  # the evaluation's options; raises ValueError (400) when not valid
+        if post is not None and post.zones:
+            post = self._with_yolo_model(post, scope)
         threshold = payload.get("threshold")
         if threshold in (None, ""):
             threshold = None
@@ -173,7 +176,7 @@ class EvaluationService:
         with transaction(self.sessions) as session:
             repository = JobRepository(session)
             repository.lock_queue()
-            readiness = self._readiness(repository, checkpoint)
+            readiness = self._readiness(repository, checkpoint, zones=bool(post and post.zones))
             if not readiness["ready"]:
                 raise EvaluationConflict(readiness["reason"])
             try:
@@ -184,6 +187,9 @@ class EvaluationService:
                 dataset = resolve_dataset_root(dataset)
             except FileNotFoundError as error:
                 raise ValueError("Choose a dataset that already has train/good, test/good, and test/bad.") from error
+            if post is not None and detect_color_mode(dataset):
+                raise ValueError("Post-processing works on plain RGB images; this dataset's images are converted "
+                                 f"({detect_color_mode(dataset).upper()}).")
             categories = dataset_categories(dataset_layout_root(dataset))
             unknown = sorted(set(per_category or {}) - set(categories))
             if unknown:
@@ -192,7 +198,8 @@ class EvaluationService:
             output_dir = create_evaluation(checkpoint, dataset, checkpoints, command="dashboard", prefix="visualization",
                                            extra={"project": scope.provenance(),
                                                   "visualize": {"mode": mode, "threshold": threshold, "limit": limit,
-                                                                "thresholds": per_category or None}})
+                                                                "thresholds": per_category or None},
+                                                  **({"postprocess": post.as_dict()} if post else {})})
             job = repository.add_evaluation(EvaluationJob(
                 project_id=scope.id, status="starting", kind="visualization", checkpoint=str(checkpoint),
                 checkpoint_name=checkpoint.name, dataset_path=str(dataset), output_dir=str(output_dir),

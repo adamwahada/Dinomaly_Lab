@@ -12,13 +12,13 @@ from conftest import ORIGIN, create_project, make_checkpoint
 
 @pytest.fixture()
 def world(client, admin, data_root):
-    pcb = create_project(admin, "Globex", "pcb_demo")
+    pcb = create_project(admin, "Globex", "demo_project")
     other = create_project(admin, "Acme", "welding")
-    roots = {"pcb": data_root / "Globex/pcb_demo/checkpoints", "other": data_root / "Acme/welding/checkpoints"}
+    roots = {"pcb": data_root / "Globex/demo_project/checkpoints", "other": data_root / "Acme/welding/checkpoints"}
     for root in roots.values():
-        make_checkpoint(root / "f1_top.pth", {"backbone": "dinov2reg_vit_small_14", "dataset_path": "/x/datasets/F1_TOP"})
+        make_checkpoint(root / "parts_a.pth", {"backbone": "dinov2reg_vit_small_14", "dataset_path": "/x/datasets/PARTS_A"})
         make_checkpoint(root / "f2_top.pth", {"backbone": "dinov2reg_vit_small_14", "dataset_path": "/x/datasets/F2_TOP"})
-        (root / "f1_top.json").write_text("{}")
+        (root / "parts_a.json").write_text("{}")
     return {"pcb": pcb, "other": other, "roots": roots}
 
 
@@ -27,7 +27,7 @@ def listing(who, project):
     return {item["name"]: item for item in items}
 
 
-def archive(who, project, name="f1_top.pth", path="archive"):
+def archive(who, project, name="parts_a.pth", path="archive"):
     return who.post(f"/api/checkpoints/{path}", json={"project_id": project["id"], "name": name})
 
 
@@ -40,7 +40,7 @@ def rows(app):
 
 
 def test_the_list_says_which_checkpoints_have_evaluations_and_visualizations(client, world):
-    results = world["roots"]["pcb"] / "evaluations/f1_top"
+    results = world["roots"]["pcb"] / "evaluations/parts_a"
     for name, extra in (("evaluation_v1", {"Sample_AUROC": 0.7}), ("evaluation_v2", {"Sample_AUROC": 0.8})):
         (results / name).mkdir(parents=True)
         (results / name / "metrics.json").write_text(__import__("json").dumps({"checkpoint_path": "x", **extra}))
@@ -50,36 +50,36 @@ def test_the_list_says_which_checkpoints_have_evaluations_and_visualizations(cli
     (results / "visualization_v1/visualization.json").write_text("{}")               # a finished visualisation
     (results / "visualization_v2").mkdir()                                           # one still running: no result file yet
     items = listing(client, world["pcb"])
-    assert (items["f1_top.pth"]["evaluation_count"], items["f1_top.pth"]["visualization_count"]) == (2, 1)
+    assert (items["parts_a.pth"]["evaluation_count"], items["parts_a.pth"]["visualization_count"]) == (2, 1)
     assert (items["f2_top.pth"]["evaluation_count"], items["f2_top.pth"]["visualization_count"]) == (0, 0)
-    assert listing(client, world["other"])["f1_top.pth"]["evaluation_count"] == 0     # another project's checkpoint of that name
+    assert listing(client, world["other"])["parts_a.pth"]["evaluation_count"] == 0     # another project's checkpoint of that name
 
 
 # -- archive ------------------------------------------------------------------------------------------------
 
 
 def test_every_checkpoint_starts_active_and_archiving_only_marks_it(client, world):
-    before = (world["roots"]["pcb"] / "f1_top.pth").read_bytes()
+    before = (world["roots"]["pcb"] / "parts_a.pth").read_bytes()
     assert all(item["archived"] is False and item["archived_at"] is None for item in listing(client, world["pcb"]).values())
     done = archive(client, world["pcb"])                                   # any member may put one away
-    assert done.status_code == 200 and done.json() == {"ok": True, "name": "f1_top.pth", "archived": True}
+    assert done.status_code == 200 and done.json() == {"ok": True, "name": "parts_a.pth", "archived": True}
     items = listing(client, world["pcb"])
-    assert items["f1_top.pth"]["archived"] is True and items["f1_top.pth"]["archived_at"].endswith("Z")
+    assert items["parts_a.pth"]["archived"] is True and items["parts_a.pth"]["archived_at"].endswith("Z")
     assert items["f2_top.pth"]["archived"] is False
-    assert (world["roots"]["pcb"] / "f1_top.pth").read_bytes() == before and (world["roots"]["pcb"] / "f1_top.json").is_file()
-    assert listing(client, world["other"])["f1_top.pth"]["archived"] is False   # the same name in another project is its own
+    assert (world["roots"]["pcb"] / "parts_a.pth").read_bytes() == before and (world["roots"]["pcb"] / "parts_a.json").is_file()
+    assert listing(client, world["other"])["parts_a.pth"]["archived"] is False   # the same name in another project is its own
 
 
 def test_archiving_twice_and_bringing_a_checkpoint_back(client, app, world):
     assert archive(client, world["pcb"]).status_code == 200 and archive(client, world["pcb"]).status_code == 200
-    assert rows(app) == [(world["pcb"]["id"], "f1_top.pth")]
+    assert rows(app) == [(world["pcb"]["id"], "parts_a.pth")]
     back = archive(client, world["pcb"], path="unarchive")
     assert back.status_code == 200 and back.json()["archived"] is False
-    assert rows(app) == [] and listing(client, world["pcb"])["f1_top.pth"]["archived"] is False
+    assert rows(app) == [] and listing(client, world["pcb"])["parts_a.pth"]["archived"] is False
     assert archive(client, world["pcb"], path="unarchive").status_code == 200   # nothing to undo is fine
 
 
-@pytest.mark.parametrize("name", ["", "nothing.pth", "notes.txt", "f1_top.json", "../f1_top.pth", "a/b.pth", "..", None])
+@pytest.mark.parametrize("name", ["", "nothing.pth", "notes.txt", "parts_a.json", "../parts_a.pth", "a/b.pth", "..", None])
 def test_only_an_existing_checkpoint_can_be_archived(client, app, world, name):
     assert archive(client, world["pcb"], name=name).status_code == 404
     assert rows(app) == []
@@ -98,10 +98,10 @@ def test_a_restricted_account_and_an_archived_project_cannot_archive(client, adm
 
 def test_deleting_a_checkpoint_or_a_project_forgets_its_archive_mark(admin, app, world):
     assert archive(admin, world["pcb"]).status_code == 200 and archive(admin, world["other"], name="f2_top.pth").status_code == 200
-    assert admin.delete(f"/api/projects/{world['pcb']['id']}/checkpoints/f1_top.pth").status_code == 200
+    assert admin.delete(f"/api/projects/{world['pcb']['id']}/checkpoints/parts_a.pth").status_code == 200
     assert rows(app) == [(world["other"]["id"], "f2_top.pth")]
-    make_checkpoint(world["roots"]["pcb"] / "f1_top.pth")                  # a new checkpoint with the same name starts active
-    assert listing(admin, world["pcb"])["f1_top.pth"]["archived"] is False
+    make_checkpoint(world["roots"]["pcb"] / "parts_a.pth")                  # a new checkpoint with the same name starts active
+    assert listing(admin, world["pcb"])["parts_a.pth"]["archived"] is False
     assert admin.delete(f"/api/projects/{world['other']['id']}", params={"confirm": "welding"}).status_code == 200
     assert rows(app) == []
 
@@ -110,19 +110,19 @@ def test_deleting_a_checkpoint_or_a_project_forgets_its_archive_mark(admin, app,
 
 
 def test_a_checkpoint_downloads_as_the_exact_file(client, world):
-    path = world["roots"]["pcb"] / "f1_top.pth"
-    response = client.get("/api/checkpoints/download", params={"project_id": world["pcb"]["id"], "name": "f1_top.pth"})
+    path = world["roots"]["pcb"] / "parts_a.pth"
+    response = client.get("/api/checkpoints/download", params={"project_id": world["pcb"]["id"], "name": "parts_a.pth"})
     assert response.status_code == 200 and response.content == path.read_bytes()
-    assert 'filename="f1_top.pth"' in response.headers["content-disposition"] and response.headers["content-disposition"].startswith("attachment")
+    assert 'filename="parts_a.pth"' in response.headers["content-disposition"] and response.headers["content-disposition"].startswith("attachment")
     assert response.headers["content-length"] == str(path.stat().st_size)
     assert response.headers["content-type"] == "application/octet-stream" and "no-store" in response.headers["cache-control"]
-    other = client.get("/api/checkpoints/download", params={"project_id": world["other"]["id"], "name": "f1_top.pth"})
-    assert other.content == (world["roots"]["other"] / "f1_top.pth").read_bytes()          # each project's own file
+    other = client.get("/api/checkpoints/download", params={"project_id": world["other"]["id"], "name": "parts_a.pth"})
+    assert other.content == (world["roots"]["other"] / "parts_a.pth").read_bytes()          # each project's own file
 
 
 def test_only_checkpoint_files_of_the_project_download(client, world, data_root):
     (world["roots"]["pcb"] / "only_pcb.pth").write_bytes(b"x")
-    for name in ("f1_top.json", "../../welding/checkpoints/f1_top.pth", "../f1_top.pth", "nothing.pth", "", ".."):
+    for name in ("parts_a.json", "../../welding/checkpoints/parts_a.pth", "../parts_a.pth", "nothing.pth", "", ".."):
         response = client.get("/api/checkpoints/download", params={"project_id": world["pcb"]["id"], "name": name})
         assert response.status_code in (400, 404), (name, response.status_code)
         assert b"torch" not in response.content[:200]
@@ -131,9 +131,9 @@ def test_only_checkpoint_files_of_the_project_download(client, world, data_root)
 
 def test_downloads_need_a_signed_in_account_with_access(app, client, admin, world):
     with TestClient(app, base_url=ORIGIN) as stranger:
-        assert stranger.get("/api/checkpoints/download", params={"project_id": world["pcb"]["id"], "name": "f1_top.pth"}).status_code == 401
-        assert stranger.post("/api/checkpoints/archive", json={"project_id": world["pcb"]["id"], "name": "f1_top.pth"},
+        assert stranger.get("/api/checkpoints/download", params={"project_id": world["pcb"]["id"], "name": "parts_a.pth"}).status_code == 401
+        assert stranger.post("/api/checkpoints/archive", json={"project_id": world["pcb"]["id"], "name": "parts_a.pth"},
                              headers={"Origin": ORIGIN}).status_code == 401
     people = {user["email"]: user["id"] for user in admin.get("/api/admin/users").json()["users"]}
     assert admin.put(f"/api/admin/users/{people['member@test']}/access", json={"deniedClients": [world["pcb"]["clientId"]], "deniedProjects": []}).status_code == 200
-    assert client.get("/api/checkpoints/download", params={"project_id": world["pcb"]["id"], "name": "f1_top.pth"}).status_code == 403
+    assert client.get("/api/checkpoints/download", params={"project_id": world["pcb"]["id"], "name": "parts_a.pth"}).status_code == 403

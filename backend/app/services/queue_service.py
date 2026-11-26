@@ -19,7 +19,7 @@ from backend.app.db.models import TrainingJob
 from backend.app.repositories.job_repository import ACTIVE_STATUSES, JobRepository, now
 from backend.app.services.gpu_service import GpuService
 from backend.app.services.project_service import ProjectError, ProjectScope, ProjectService, project_scope
-from backend.app.services.worker_launcher import WorkerLauncher, kill_process_tree, pid_alive, wait_until
+from backend.app.services.worker_launcher import WorkerLauncher, kill_process_tree, wait_until
 from dataset_ops.layout import inside
 from training.execution.train import (
     checkpoint_files, clean_checkpoint_stem, create_run, read_json, unique_checkpoint_stem, validate_run,

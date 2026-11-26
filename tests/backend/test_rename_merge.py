@@ -43,9 +43,9 @@ def write(path: Path, payload) -> None:
 
 @pytest.fixture()
 def world(app, client, admin, data_root):
-    project = create_project(admin, "Globex", "pcb_demo")
+    project = create_project(admin, "Globex", "demo_project")
     other = create_project(admin, "Acme", "welding")
-    root, foreign = data_root / "Globex/pcb_demo", data_root / "Acme/welding"
+    root, foreign = data_root / "Globex/demo_project", data_root / "Acme/welding"
     ds = lambda base, name: str(base / "datasets" / name)       # noqa: E731
     for base in (root, foreign):
         make_flat(base / "datasets", "A")
@@ -282,8 +282,8 @@ def test_a_failed_checkpoint_rename_puts_everything_back(app, admin, world, monk
 
 @pytest.fixture()
 def merging(client, admin, data_root):
-    project = create_project(admin, "Globex", "pcb_demo")
-    root = data_root / "Globex/pcb_demo/datasets"
+    project = create_project(admin, "Globex", "demo_project")
+    root = data_root / "Globex/demo_project/datasets"
     make_flat(root, "d1", prefix="one_")
     make_flat(root, "d2", train=2, good=2, bad=2, prefix="two_")
     make_flat(root, "d3", masks=False)                              # no masks: another structure
@@ -376,17 +376,17 @@ def test_multi_class_datasets_merge_category_by_category(client, merging):
     root = merging["root"]
     from dataset_ops.categories import mark_categories
     for name, offset in (("m_a", "a_"), ("m_b", "b_")):
-        for category in ("2tube", "4point"):
+        for category in ("zone_a", "zone_b"):
             make_flat(root / name, category, prefix=f"{offset}{category}_")
         mark_categories(root / name)
-    make_flat(root / "m_c", "2tube", prefix="c_")
+    make_flat(root / "m_c", "zone_a", prefix="c_")
     mark_categories(root / "m_c")                                    # one category only: another structure
     done = merge(client, merging, ["m_a", "m_c", "m_b"], name="mm")
     assert done.status_code == 200, done.text
     assert [item["name"] for item in done.json()["merged"]] == ["m_a", "m_b"]
-    assert "categories (2tube) differ from the merged ones (2tube, 4point)" in done.json()["not_merged"][0]["reason"]
-    assert dataset_categories(root / "mm") == ["2tube", "4point"]
-    assert len(list((root / "mm/2tube/train/good").iterdir())) == 6 and len(list((root / "mm/4point/test/bad").iterdir())) == 2
+    assert "categories (zone_a) differ from the merged ones (zone_a, zone_b)" in done.json()["not_merged"][0]["reason"]
+    assert dataset_categories(root / "mm") == ["zone_a", "zone_b"]
+    assert len(list((root / "mm/zone_a/train/good").iterdir())) == 6 and len(list((root / "mm/zone_b/test/bad").iterdir())) == 2
 
 
 def test_converted_datasets_merge_only_with_the_same_conversion(client, merging):

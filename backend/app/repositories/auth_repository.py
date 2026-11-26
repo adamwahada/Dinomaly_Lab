@@ -16,9 +16,6 @@ class AuthRepository:
 
     # -- users ---------------------------------------------------------------
 
-    def get_user(self, user_id: int) -> User | None:
-        return self.session.get(User, user_id)
-
     def live_user(self, user_id: int) -> User | None:
         """The account unless it was deleted."""
         user = self.session.get(User, user_id)
@@ -50,9 +47,6 @@ class AuthRepository:
         return list(self.session.scalars(
             select(User).where(User.deleted_at.is_(None)).order_by(User.created_at, User.id)
         ))
-
-    def all_users(self) -> list[User]:
-        return list(self.session.scalars(select(User).order_by(func.lower(User.name))))
 
     def active_admin_count(self) -> int:
         return self.session.scalar(

@@ -23,7 +23,7 @@ from sqlalchemy import delete
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.db.engine import transaction
-from backend.app.db.models import AccessDenial, CheckpointArchive, EvaluationJob, SessionTag, TrainingJob
+from backend.app.db.models import AccessDenial, CheckpointArchive, DatasetTrash, EvaluationJob, SessionTag, TrainingJob
 from backend.app.repositories.job_repository import ACTIVE_STATUSES, QUEUED_STATUSES, JobRepository
 from backend.app.repositories.project_repository import ProjectRepository
 from backend.app.repositories.tag_repository import TagRepository
@@ -146,6 +146,8 @@ class AssetService:
             folder = inside(link, datasets.resolve())
             self._refuse_dataset_in_use(session, scope, folder, name)
             files, size = tree_stats(folder)
+            # Its deleted box goes with it (the history of moves and deletions is kept).
+            session.execute(delete(DatasetTrash).where(DatasetTrash.project_id == scope.id, DatasetTrash.dataset == folder.name))
             shutil.rmtree(folder)
         return {"deleted": name, "files": files, "bytes": size}
 

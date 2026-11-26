@@ -1,6 +1,3 @@
-// Same-origin API calls. A 401 sends the browser to the sign-in page; a 403
-// PASSWORD_CHANGE_REQUIRED asks the app to show the "choose your password" dialog.
-
 export class ApiError extends Error {
   status: number;
   payload: Record<string, unknown>;

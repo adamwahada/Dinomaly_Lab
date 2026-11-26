@@ -401,7 +401,7 @@ def make_test_dataset(dataset_root: Path, transform, gt_transform, input_mode: s
     return MVTecDataset(test_root, transform=transform, gt_transform=gt_transform, phase="test")
 
 
-# Same groupings as scripts/dinomaly_2D.py (--lc). Indices refer to the eight
+# Same groupings as the upstream dinomaly_2D.py script (--lc), no longer in the repository. Indices refer to the eight
 # encoder layers kept in target_layers, not the raw ViT block numbers.
 LAYER_GROUPS = {
     0: [[0], [1], [2], [3], [4], [5], [6], [7]],
@@ -657,7 +657,7 @@ def write_evaluation_files(output_dir: Path, metrics: dict[str, Any], names: lis
 def _evaluate_gated(model, loader, test_data, labels, post: PostProcess, device, image_size: int, crop_size: int,
                     has_masks: bool, base_metrics: dict[str, Any], output_dir: Path, log) -> dict[str, Any]:
     """Run the model on the images as they are (the whole card), gate each anomaly map (YOLO zones, green) and score
-    what is left, like pcb_scripts/infer_yolo_gated_with_closing.py."""
+    what is left, like the original infer_yolo_gated_with_closing.py script (no longer in the repository)."""
     gaussian_kernel = get_gaussian_kernel(kernel_size=5, sigma=4).to(device)
     detector = None
     if post.zones:

@@ -9,6 +9,7 @@ import { projectPath } from "../app/project";
 import { formatDate, formatNumber } from "../lib/format";
 import { useConfirm } from "./ConfirmDialog";
 import { IconButton } from "./Icons";
+import { PostprocessFields, usePostprocess } from "./PostprocessFields";
 import { useToast } from "./ToastProvider";
 
 /** Pictures of a checkpoint's test images: the heatmap of where it sees an anomaly, or a red box around the hottest
@@ -38,6 +39,7 @@ export function VisualizePanel({ name, project, ready, readyError, defaultDatase
   const [threshold, setThreshold] = useState("");
   const [categoryThresholds, setCategoryThresholds] = useState<Record<string, string>>({});
   const [limit, setLimit] = useState("");
+  const post = usePostprocess(project.id);   // the same optional post-processing as the evaluation
   const [runs, setRuns] = useState<VisualizationSummary[] | null>(null);
   const [runsError, setRunsError] = useState("");
   const [error, setError] = useState("");
@@ -75,8 +77,9 @@ export function VisualizePanel({ name, project, ready, readyError, defaultDatase
   const wait = readiness && !readiness.ready ? readiness.reason : "";
   const badThreshold = categories.length ? categories.some((item) => invalidNumber(categoryThresholds[item] ?? "")) : invalidNumber(threshold);
   const badLimit = limit.trim() !== "" && !(Number.isInteger(Number(limit)) && Number(limit) >= 1);
-  const blocked = !canStart || submitting || active || !dataset || badThreshold || badLimit || Boolean(wait) || !readiness;
-  const title = !canStart ? "This project is archived." : busyWith || wait || (!dataset ? "Choose a ready dataset." : "Draw this checkpoint's test images");
+  const blocked = !canStart || submitting || active || !dataset || badThreshold || badLimit || post.zonesMissing || Boolean(wait) || !readiness;
+  const title = !canStart ? "This project is archived." : busyWith || wait || (!dataset ? "Choose a ready dataset."
+    : post.zonesMissing ? "Choose the YOLO model that finds the zones, at least one class to keep and how many of its boxes count (1 to 20)." : "Draw this checkpoint's test images");
 
   async function start(event: FormEvent) {
     event.preventDefault();
@@ -90,6 +93,7 @@ export function VisualizePanel({ name, project, ready, readyError, defaultDatase
           thresholds: categories.length ? Object.fromEntries(categories.filter((item) => (categoryThresholds[item] ?? "").trim() !== "")
             .map((item) => [item, Number(categoryThresholds[item])])) : undefined,
           limit: limit.trim() === "" ? null : Number(limit),
+          postprocess: post.options(),
         },
       });
       onJob(payload.job);
@@ -151,6 +155,12 @@ export function VisualizePanel({ name, project, ready, readyError, defaultDatase
               : "A red box around the reddest zone that is big enough, on the images the model classifies as anomalous."}
           </p>
         </fieldset>
+        <PostprocessFields state={post} idPrefix="viz-" disabled={active} note={(zones, green) => zones || green
+          ? `${zones ? "YOLO looks for the zones on the whole card; " : ""}the map is gated as in the evaluation (${
+            zones ? "set to 0 outside the best zone of each kept class" : ""}${zones && green ? " and " : ""}${
+            green ? "set to 0 on the green board" : ""}) before the image is scored. The threshold is then chosen over the scores of the gated maps, `
+            + "and the heat and the boxes are drawn only where the map was kept. For plain RGB datasets."
+          : "None: the whole map counts, as the checkpoint was trained and evaluated."} />
         <div className="viz-fields">
           {categories.length === 0 && (
             <label htmlFor="viz-threshold">Threshold <span className="meta">(empty: the best one for this dataset)</span>
@@ -204,7 +214,7 @@ export function VisualizePanel({ name, project, ready, readyError, defaultDatase
                     return (
                       <tr key={run.run} className="clickable" onClick={() => openRun(run)}>
                         <td><button type="button" className="name-cell" onClick={() => openRun(run)}>{run.run}</button></td>
-                        <td>{MODE_LABEL[run.mode]}</td>
+                        <td>{MODE_LABEL[run.mode]}{run.postprocess?.label && <div className="meta" title={run.postprocess.label}>post-processed</div>}</td>
                         <td className="cell-wrap">{run.dataset}</td>
                         <td className="muted" title={run.threshold_source}>
                           {run.threshold !== null && run.threshold !== undefined ? formatNumber(run.threshold, 5)

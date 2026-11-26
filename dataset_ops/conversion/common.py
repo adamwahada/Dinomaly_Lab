@@ -77,7 +77,10 @@ def destination_for(source: Path, conversion: Conversion) -> Path:
 
 
 def is_under_mask_tree(relative: Path) -> bool:
-    return bool(relative.parts) and relative.parts[0] in MASK_DIR_NAMES
+    parts = relative.parts
+    if parts and parts[0] == ".trash":  # the deleted box: .trash/<id>/mask/<file> is a mask, .trash/<id>/image/<file> an image
+        return len(parts) > 2 and parts[2] == "mask"
+    return bool(parts) and parts[0] in MASK_DIR_NAMES
 
 
 def convert_or_copy(conversion: Conversion, source_file: Path, destination_file: Path, relative: Path) -> str:

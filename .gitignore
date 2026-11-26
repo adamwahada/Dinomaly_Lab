@@ -77,6 +77,25 @@ outputs/
 !frontend/public/**
 !frontend/src/assets/**
 
+# --- Local-only material: customer data and generated reports ---------------------------------
+# Customer and project names, and anything that holds their data, never go into the repository.
+# Project folders live under the data root on the server (/data/dinomaly/<client>/<project>/).
+**# Generated reverse-engineering evidence (server details, live counts) and the presentation build
+# (PowerPoint, PDF and the screenshots in it). Rebuilt from docs/; not source.
+/reverse_engineering/
+/presentation/
+# Same for the generated analysis under docs/: evidence registers, inventories, diagrams and the
+# presentation hold server addresses and live counts. Only the handover documents stay tracked.
+/docs/phase1/
+/docs/inventory/
+/docs/diagrams/
+/docs/presentation/
+/docs/reverse_engineer_phase*.md
+/docs/*_report.txt
+*.pptx
+*.pdf
+*.pdf.*
+
 # --- Python -------------------------------------------------------------------------------
 venv/
 .venv/

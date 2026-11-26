@@ -19,11 +19,11 @@ def world(app, client, admin, data_root):
     """Two clients (Globex: pcb + connectors, Initech: line), each project with a dataset and a checkpoint,
     and a second member, Sam, who starts with full access."""
     projects = {
-        "pcb": create_project(admin, "Globex", "pcb_demo"),
+        "pcb": create_project(admin, "Globex", "widgets"),
         "connectors": create_project(admin, "Globex", "connectors"),
         "line": create_project(admin, "Initech", "line_1"),
     }
-    for key, folder in (("pcb", "Globex/pcb_demo"), ("connectors", "Globex/connectors"), ("line", "Initech/line_1")):
+    for key, folder in (("pcb", "Globex/widgets"), ("connectors", "Globex/connectors"), ("line", "Initech/line_1")):
         root = data_root / folder
         make_ready_dataset(root / "datasets", "DS")
         make_checkpoint(root / "checkpoints" / "model.pth")
@@ -49,7 +49,7 @@ def names(response, key):
 def test_by_default_everybody_sees_everything(world):
     sam = world["sam"]
     assert names(sam.get("/api/clients"), "clients") == ["Globex", "Initech"]
-    assert names(sam.get("/api/projects"), "projects") == ["connectors", "line_1", "pcb_demo"]
+    assert names(sam.get("/api/projects"), "projects") == ["connectors", "line_1", "widgets"]
     for project in world["projects"].values():
         assert sam.get("/api/ready", params={"project_id": project["id"]}).status_code == 200
 
@@ -59,7 +59,7 @@ def test_a_denied_client_disappears_and_is_refused_by_id_and_link(world, admin):
     initech = line["clientId"]
     deny(admin, world["sam_id"], clients=[initech])
     assert names(sam.get("/api/clients"), "clients") == ["Globex"]
-    assert names(sam.get("/api/projects"), "projects") == ["connectors", "pcb_demo"]
+    assert names(sam.get("/api/projects"), "projects") == ["connectors", "widgets"]
     assert sam.get("/api/projects", params={"client_id": initech}).json()["projects"] == []
     for response in (sam.get(f"/api/clients/{initech}"), sam.get(f"/api/projects/{line['id']}"),
                      sam.patch(f"/api/clients/{initech}", json={"name": "X"}), sam.post(f"/api/clients/{initech}/archive"),
@@ -104,7 +104,7 @@ def test_a_denied_project_only_hides_that_project_and_counts_follow(world, admin
     clients = {c["name"]: c for c in sam.get("/api/clients").json()["clients"]}
     assert clients["Globex"]["projectCount"] == 1 and clients["Initech"]["projectCount"] == 1
     detail = sam.get(f"/api/clients/{pcb['clientId']}").json()["client"]
-    assert [p["name"] for p in detail["projects"]] == ["pcb_demo"]
+    assert [p["name"] for p in detail["projects"]] == ["widgets"]
     assert sam.get(f"/api/projects/{connectors['id']}").status_code == 403
     assert sam.get("/api/ready", params={"project_id": connectors["id"]}).status_code == 403
     assert sam.get("/api/ready", params={"project_id": pcb["id"]}).status_code == 200
@@ -137,14 +137,14 @@ def test_the_queue_shows_and_allows_only_what_the_account_may_use(world, admin, 
     dataset = lambda folder: str(world["root"] / folder / "datasets/DS")
     first = admin.post("/api/train", json={**TRAIN, "checkpoint_name": "a", "project_id": line["id"], "dataset_path": dataset("Initech/line_1")})
     assert first.json()["started"] is True
-    second = admin.post("/api/train", json={**TRAIN, "checkpoint_name": "b", "project_id": pcb["id"], "dataset_path": dataset("Globex/pcb_demo")})
+    second = admin.post("/api/train", json={**TRAIN, "checkpoint_name": "b", "project_id": pcb["id"], "dataset_path": dataset("Globex/widgets")})
     waiting = second.json()["queued"]
     assert waiting
     deny(admin, world["sam_id"], clients=[line["clientId"]])
     sam = world["sam"]
     snapshot = sam.get("/api/queue").json()
     assert snapshot["active"] is None                                   # the running Initech job is not his to see
-    assert [job["project"]["name"] for job in snapshot["jobs"]] == ["pcb_demo"]
+    assert [job["project"]["name"] for job in snapshot["jobs"]] == ["widgets"]
     full = client.get("/api/queue").json()
     assert full["active"]["project"]["name"] == "line_1" and len(full["jobs"]) == 1
     job = sam.get("/api/job").json()
@@ -175,7 +175,7 @@ def test_a_restricted_account_cannot_touch_a_job_of_a_denied_project(world, admi
 def test_gpu_information_about_a_denied_project_is_hidden():
     view = Access(False, frozenset({7}), frozenset(), ("Initech",))
     assert view.hides_path("Initech/line_1/datasets/DS") and view.hides_path("/data/dinomaly/Initech/line_1/datasets/DS")
-    assert not view.hides_path("Globex/pcb_demo/datasets/DS") and not view.hides_path("/home/user/set")
+    assert not view.hides_path("Globex/widgets/datasets/DS") and not view.hides_path("/home/user/set")
     assert not view.hides_path("InitechX/a") and not Access().hides_path("Initech/x")
     from backend.app.api.access import mask_gpu_report
 
@@ -209,7 +209,7 @@ def test_the_access_matrix_and_summary(world, admin):
     matrix = {c["name"]: c for c in result["clients"]}
     assert matrix["Initech"]["denied"] is True and matrix["Globex"]["denied"] is False
     flags = {p["name"]: p["denied"] for p in matrix["Globex"]["projects"]}
-    assert flags == {"connectors": True, "pcb_demo": False}
+    assert flags == {"connectors": True, "widgets": False}
     # the project under a denied client is not stored separately: the client covers it
     assert admin.get("/api/admin/access").json()["access"][str(uid)] == {"clients": 1, "projects": 1}
     deny(admin, uid)

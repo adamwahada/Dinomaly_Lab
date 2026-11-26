@@ -86,12 +86,6 @@ class AccountService:
             return [{**public_user(user), "createdBy": user.created_by}
                     for user in AuthRepository(session).live_users()]
 
-    def people(self) -> list[dict]:
-        """Everybody who may appear as an author, deleted accounts included."""
-        with transaction(self.sessions) as session:
-            return [{"id": user.id, "name": user.name, "deleted": user.deleted_at is not None}
-                    for user in AuthRepository(session).all_users()]
-
     def user_id_by_email(self, email: str) -> int:
         with transaction(self.sessions) as session:
             user = AuthRepository(session).user_by_email(normalize_email(email))

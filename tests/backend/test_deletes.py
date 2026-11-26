@@ -3,7 +3,6 @@ and nothing that is in use is deleted."""
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -19,9 +18,9 @@ TRAIN = {"family": "dinov2reg", "size": "small", "total_iters": 10, "batch_size"
 
 @pytest.fixture()
 def two(client, admin, data_root):
-    pcb = create_project(admin, "Globex", "pcb_demo")
+    pcb = create_project(admin, "Globex", "demo_project")
     other = create_project(admin, "Acme", "welding")
-    roots = {"pcb": data_root / "Globex/pcb_demo", "other": data_root / "Acme/welding"}
+    roots = {"pcb": data_root / "Globex/demo_project", "other": data_root / "Acme/welding"}
     for root in roots.values():
         make_ready_dataset(root / "datasets", "DS")
         make_checkpoint(root / "checkpoints" / "model.pth")
@@ -145,7 +144,7 @@ def test_deleting_a_project_needs_its_name_and_takes_everything_with_it(app, adm
     refused = admin.delete(f"/api/projects/{pid}")
     assert refused.status_code == 409 and refused.json()["code"] == "PROJECT_HAS_ASSETS" and root.is_dir()
     assert admin.delete(f"/api/projects/{pid}", params={"confirm": "wrong"}).status_code == 409
-    assert admin.delete(f"/api/projects/{pid}", params={"confirm": "pcb_demo"}).status_code == 200
+    assert admin.delete(f"/api/projects/{pid}", params={"confirm": "demo_project"}).status_code == 200
     assert not root.exists() and [p.name for p in root.parent.iterdir()] == []        # no ".deleting" leftovers
     assert admin.get(f"/api/projects/{pid}").status_code == 404
     with transaction(app.state.sessions) as session:
@@ -156,7 +155,7 @@ def test_deleting_a_project_needs_its_name_and_takes_everything_with_it(app, adm
 
 def test_a_project_with_a_waiting_or_running_run_is_not_deleted(app, admin, two):
     add_job(app, two["pcb"], "waiting", id="wait1", position=1)
-    refused = admin.delete(f"/api/projects/{two['pcb']['id']}", params={"confirm": "pcb_demo"})
+    refused = admin.delete(f"/api/projects/{two['pcb']['id']}", params={"confirm": "demo_project"})
     assert refused.status_code == 409 and refused.json()["code"] == "IN_USE" and two["roots"]["pcb"].is_dir()
 
 
@@ -167,10 +166,10 @@ def test_a_failed_project_delete_puts_the_folder_back(app, admin, two, monkeypat
         raise RuntimeError("database trouble")
 
     monkeypatch.setattr(asset_service, "delete", boom)
-    failed = admin.delete(f"/api/projects/{two['pcb']['id']}", params={"confirm": "pcb_demo"})
+    failed = admin.delete(f"/api/projects/{two['pcb']['id']}", params={"confirm": "demo_project"})
     assert failed.status_code == 400 and "database trouble" in failed.json()["error"]
     assert (two["roots"]["pcb"] / "datasets/DS/train/good/g0.png").is_file()
-    assert [p.name for p in two["roots"]["pcb"].parent.iterdir()] == ["pcb_demo"]
+    assert [p.name for p in two["roots"]["pcb"].parent.iterdir()] == ["demo_project"]
     assert admin.get(f"/api/projects/{two['pcb']['id']}").status_code == 200
 
 

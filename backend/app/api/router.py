@@ -5,11 +5,11 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from backend.app.api.routes import (
-    assets, auth, checkpoints, clients, datasets, evaluations, events, fallback, health, logs, queue, sessions, training,
+    assets, auth, checkpoints, clients, dataset_images, datasets, evaluations, events, fallback, health, logs, queue, sessions, training,
     uploads, users, visualizations,
 )
 
 api_router = APIRouter()
-for module in (health, auth, users, clients, assets, logs, datasets, uploads, training, queue, evaluations, sessions,
+for module in (health, auth, users, clients, assets, logs, dataset_images, datasets, uploads, training, queue, evaluations, sessions,
                checkpoints, visualizations, events, fallback):
     api_router.include_router(module.router)

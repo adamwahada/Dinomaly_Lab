@@ -4,7 +4,7 @@
 platform's own training step (its model, loss and optimizer) measured on this server's Tesla V100-16GB, one fresh process
 per setting as a real run is (a real run of ViT-base at 560 px, batch 8 used 11,786 MiB, the table says 11,786; the same at
 batch 16 does not fit). Settings that ran out of memory are not listed. Regenerate it with
-`tools/gpu/measure_training_memory.py` after changing the GPU, the model or the training step.
+`backend/cli/measure_training_memory.py` after changing the GPU, the model or the training step.
 
 Between measured points the estimate is interpolated, linearly in the batch size and in the number of image patches;
 beyond the measured range it continues with the last slope, made steeper. The memory allocator makes real peaks a little

@@ -136,13 +136,13 @@ def test_the_confusion_matrix_counts_the_four_cases():
 
 def test_folder_and_category_of_an_image(tmp_path):
     assert viz.folder_of("/d/Project/datasets/X/test/bad/a.png") == "test/bad"
-    assert viz.folder_of("/d/Project/datasets/X/2tube/test/good/a.png") == "test/good"
+    assert viz.folder_of("/d/Project/datasets/X/zone_a/test/good/a.png") == "test/good"
     assert viz.folder_of("/d/test/datasets/X/test/good/a.png") == "test/good"
 
     class Part(list):
         pass
-    data = MultiCategoryTestDataset(["2tube", "4point"], [[0] * 3, [0] * 2])
-    assert [viz.category_of(data, i) for i in range(5)] == ["2tube"] * 3 + ["4point"] * 2
+    data = MultiCategoryTestDataset(["zone_a", "zone_b"], [[0] * 3, [0] * 2])
+    assert [viz.category_of(data, i) for i in range(5)] == ["zone_a"] * 3 + ["zone_b"] * 2
     assert viz.category_of([1, 2], 0) is None
 
 

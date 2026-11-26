@@ -26,7 +26,7 @@ PROJECT_FOLDERS = (*ASSET_KINDS, "yolo_models")     # yolo_models: the zone dete
 
 
 def slugify(name: str) -> str:
-    """A folder name for `name`: "Globex" -> "Globex", "PCB card / POC" -> "PCB_card_POC"."""
+    """A folder name for `name`: "Globex" -> "Globex", "Demo project / v2" -> "Demo_project_v2"."""
     ascii_name = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode()
     slug = re.sub(r"[^A-Za-z0-9._-]+", "_", ascii_name.strip())
     slug = re.sub(r"_{2,}", "_", slug).strip("._-")[:SLUG_MAX_LENGTH].rstrip("._-")

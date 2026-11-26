@@ -34,7 +34,7 @@ def box(name, x1, y1, x2, y2, confidence=0.9):
     return {"class_id": 0, "class_name": name, "confidence": confidence, "xyxy": [float(x1), float(y1), float(x2), float(y2)]}
 
 
-ZONES = ZoneOptions(model="m.pt", confidence=0.4, classes=("4point", "2tube"), path="/x/m.pt", yolo_classes=("4point", "2tube", "DataMatrix"))
+ZONES = ZoneOptions(model="m.pt", confidence=0.4, classes=("zone_b", "zone_a"), path="/x/m.pt", yolo_classes=("zone_b", "zone_a", "DataMatrix"))
 
 
 # -- the options ---------------------------------------------------------------------------------------
@@ -43,9 +43,9 @@ ZONES = ZoneOptions(model="m.pt", confidence=0.4, classes=("4point", "2tube"), p
 def test_options_are_checked_and_empty_means_none():
     assert PostProcess.from_dict(None) is None and PostProcess.from_dict({}) is None
     assert PostProcess.from_dict({"zones": False, "green": False}) is None
-    post = PostProcess.from_dict({"zones": {"model": "m.pt", "confidence": 0.5, "classes": ["4point"]}, "green": True,
+    post = PostProcess.from_dict({"zones": {"model": "m.pt", "confidence": 0.5, "classes": ["zone_b"]}, "green": True,
                                   "closing_radius": 4, "closing_iterations": 3})
-    assert post.zones == ZoneOptions(model="m.pt", confidence=0.5, classes=("4point",)) and post.green
+    assert post.zones == ZoneOptions(model="m.pt", confidence=0.5, classes=("zone_b",)) and post.green
     assert (post.closing_radius, post.closing_iterations) == (4, 3)
     green = PostProcess.from_dict({"green": True})
     assert (green.closing_radius, green.closing_iterations, green.zones) == (3, 2, None)      # the script's defaults
@@ -55,7 +55,7 @@ def test_options_are_checked_and_empty_means_none():
                 "zones", ["zones"], {"zones": True}, {"zones": {}}, {"zones": {"model": ""}}, {"zones": {"model": 3}},
                 {"zones": {"model": "m.pt", "confidence": 0}}, {"zones": {"model": "m.pt", "confidence": 1.5}},
                 {"zones": {"model": "m.pt", "confidence": "x"}}, {"zones": {"model": "m.pt", "classes": []}},
-                {"zones": {"model": "m.pt", "classes": [3]}}, {"zones": {"model": "m.pt", "classes": "4point"}}):
+                {"zones": {"model": "m.pt", "classes": [3]}}, {"zones": {"model": "m.pt", "classes": "zone_b"}}):
         with pytest.raises(ValueError):
             PostProcess.from_dict(bad)
 
@@ -68,24 +68,39 @@ def test_a_request_cannot_name_a_file_or_the_classes_the_platform_sets():
 
 def test_the_label_says_exactly_what_was_done():
     post = PostProcess(zones=ZONES, green=True, closing_radius=3, closing_iterations=2)
-    assert post.as_dict()["label"] == ("only inside the zones found by m.pt (confidence 0.40; kept: 4point, 2tube; ignored: DataMatrix)"
+    assert post.as_dict()["label"] == ("only inside the zones found by m.pt (confidence 0.40; kept: zone_b, zone_a; ignored: DataMatrix)"
                                        " · green ignored (closing radius 3, 2 iterations)")
     assert PostProcess(green=True, closing_radius=0).as_dict()["label"] == "green ignored (no closing)"
     assert PostProcess(green=True, closing_radius=2, closing_iterations=1).as_dict()["label"] == "green ignored (closing radius 2, 1 iteration)"
     saved = post.as_dict()
-    assert saved["zones"]["classes"] == ["4point", "2tube"] and saved["zones"]["ignored_classes"] == ["DataMatrix"]
+    assert saved["zones"]["classes"] == ["zone_b", "zone_a"] and saved["zones"]["ignored_classes"] == ["DataMatrix"]
     assert PostProcess.from_dict(saved, trusted=True) == post                                  # what the worker reads back
 
 
 def test_by_default_every_class_counts_but_the_data_matrix():
-    assert default_classes(["4point", "2tube", "DataMatrix"]) == ["4point", "2tube"]
-    assert default_classes(["pcb_card"]) == ["pcb_card"] and default_classes(["Data_Matrix"]) == ["Data_Matrix"]   # never none
+    assert default_classes(["zone_b", "zone_a", "DataMatrix"]) == ["zone_b", "zone_a"]
+    assert default_classes(["board_zone"]) == ["board_zone"] and default_classes(["Data_Matrix"]) == ["Data_Matrix"]   # never none
     assert ZoneOptions("m.pt", yolo_classes=("a", "DataMatrix")).kept == ("a",)
-    post = PostProcess(zones=ZoneOptions("m.pt")).with_model(Path("/x/m.pt"), ["4point", "DataMatrix"])
-    assert post.zones.kept == ("4point",) and post.zones.ignored == ("DataMatrix",) and post.zones.path == "/x/m.pt"
+    post = PostProcess(zones=ZoneOptions("m.pt")).with_model(Path("/x/m.pt"), ["zone_b", "DataMatrix"])
+    assert post.zones.kept == ("zone_b",) and post.zones.ignored == ("DataMatrix",) and post.zones.path == "/x/m.pt"
 
 
 # -- YOLO boxes ----------------------------------------------------------------------------------------
+
+
+def test_the_detector_returns_every_box_above_the_confidence_best_first():
+    class Boxes:
+        xyxy = torch.tensor([[0, 0, 10, 10], [5, 5, 50, 50], [60, 60, 90, 90], [1, 1, 2, 2]], dtype=torch.float32)
+        conf = torch.tensor([0.5, 0.9, 0.8, 0.2])
+        cls = torch.tensor([0.0, 0.0, 1.0, 1.0])
+
+        def __len__(self):
+            return 4
+    result = type("R", (), {"names": {0: "zone_b", 1: "zone_a"}, "boxes": Boxes()})()
+    found = yolo_zones.boxes_above_confidence(result, 0.4)
+    assert [(b["class_name"], round(b["confidence"], 2)) for b in found] == [("zone_b", 0.9), ("zone_b", 0.5), ("zone_a", 0.8)]
+    assert yolo_zones.top_boxes_per_class(found) == best_box_per_class(result, 0.4)
+    assert len(yolo_zones.top_boxes_per_class(found, {"zone_b": 2})) == 3
 
 
 def test_only_the_best_box_of_each_class_above_the_confidence_is_used():
@@ -96,10 +111,10 @@ def test_only_the_best_box_of_each_class_above_the_confidence_is_used():
 
         def __len__(self):
             return 4
-    result = type("R", (), {"names": {0: "4point", 1: "2tube"}, "boxes": Boxes()})()
+    result = type("R", (), {"names": {0: "zone_b", 1: "zone_a"}, "boxes": Boxes()})()
     boxes = best_box_per_class(result, 0.4)
-    assert [(b["class_name"], b["confidence"], b["xyxy"]) for b in boxes] == [("4point", pytest.approx(0.9), [5, 5, 50, 50]),
-                                                                              ("2tube", pytest.approx(0.8), [60, 60, 90, 90])]
+    assert [(b["class_name"], b["confidence"], b["xyxy"]) for b in boxes] == [("zone_b", pytest.approx(0.9), [5, 5, 50, 50]),
+                                                                              ("zone_a", pytest.approx(0.8), [60, 60, 90, 90])]
     assert best_box_per_class(result, 0.95) == []                                  # nothing sure enough
     assert best_box_per_class(type("R", (), {"names": {0: "a"}, "boxes": None})(), 0.4) == []
 
@@ -130,7 +145,7 @@ def test_green_is_found_and_closing_fills_small_holes():
 
 
 def script_mask_to_crop_space(mask_u8, image_size, crop_size):
-    """pcb_scripts/infer_yolo_gated_with_closing.py: mask_to_crop_space, verbatim."""
+    """The original infer_yolo_gated_with_closing.py (removed from the repository): mask_to_crop_space, verbatim."""
     gt_transform = transforms.Compose([transforms.Resize((image_size, image_size)), transforms.CenterCrop(crop_size), transforms.ToTensor()])
     tensor = gt_transform(Image.fromarray((mask_u8 * 255).astype(np.uint8), mode="L"))
     return (tensor.squeeze(0).numpy() > 0.5).astype(np.float32)
@@ -157,16 +172,51 @@ def test_a_mask_in_the_model_geometry_has_the_maps_size():
 
 def test_gating_keeps_only_the_best_boxes_of_the_kept_classes():
     rgb, amap = card(), np.ones((200, 200), np.float32)
-    boxes = [box("4point", 20, 20, 120, 80), box("2tube", 130, 140, 190, 190)]
+    boxes = [box("zone_b", 20, 20, 120, 80), box("zone_a", 130, 140, 190, 190)]
     gated, info = gate_map(amap, rgb, PostProcess(zones=ZONES), 200, 200, boxes)
     assert gated[50, 70] == 1 and gated[150, 160] == 1 and gated[100, 100] == 0 and gated[5, 5] == 0
-    assert info == {"gate": "kept_classes", "green_ratio": 0.0}
+    assert info == {"gate": "kept_classes", "green_ratio": 0.0, "zones_used": boxes}
     assert gated.shape == amap.shape and amap.min() == 1                        # the input map is not changed
+
+
+def test_the_chosen_number_of_boxes_of_a_kept_class_count():
+    amap = np.ones((200, 200), np.float32)
+    tubes = [box("zone_b", 20, 20, 60, 60, 0.9), box("zone_b", 130, 140, 190, 190, 0.8), box("zone_b", 140, 20, 190, 60, 0.5)]
+    one, info = gate_map(amap, card(), PostProcess(zones=ZONES), 200, 200, tubes)          # default: the best one only
+    assert one[40, 40] == 1 and one[150, 160] == 0 and one[40, 160] == 0 and info["zones_used"] == tubes[:1]
+    two_zones = ZoneOptions(**{**ZONES.__dict__, "boxes_per_class": (("ZONE_B", 2),)})    # matched without case
+    two, info = gate_map(amap, card(), PostProcess(zones=two_zones), 200, 200, list(reversed(tubes)))
+    assert two[40, 40] == 1 and two[150, 160] == 1 and two[40, 160] == 0                  # the two most confident
+    assert [b["confidence"] for b in info["zones_used"]] == [0.9, 0.8]
+    many = ZoneOptions(**{**ZONES.__dict__, "boxes_per_class": (("zone_b", 20),)})
+    assert gate_map(amap, card(), PostProcess(zones=many), 200, 200, tubes)[0][40, 160] == 1   # more asked than found: all
+    with_code = tubes + [box("DataMatrix", 100, 60, 120, 80, 0.9), box("DataMatrix", 0, 0, 10, 10, 0.7)]
+    _, info = gate_map(amap, card(), PostProcess(zones=two_zones), 200, 200, with_code)
+    assert [b["confidence"] for b in info["zones_used"] if b["class_name"] == "DataMatrix"] == [0.9]   # ignored: best one, as before
+
+
+def test_the_boxes_per_class_option_is_checked_saved_and_read_back():
+    asked = {"zones": {"model": "m.pt", "classes": ["zone_b", "zone_a"], "boxes_per_class": {"zone_b": 2, "zone_a": 1}}}
+    zones = PostProcess.from_dict(asked).zones
+    assert zones.boxes_per_class == (("zone_b", 2),) and zones.count("zone_b") == 2 and zones.count("zone_a") == 1
+    post = PostProcess(zones=ZoneOptions(**{**ZONES.__dict__, "boxes_per_class": (("zone_b", 3),)}))
+    saved = post.as_dict()
+    assert saved["zones"]["boxes_per_class"] == {"zone_b": 3, "zone_a": 1}
+    assert "kept: zone_b ×3, zone_a;" in saved["label"]
+    assert PostProcess.from_dict(saved, trusted=True) == post
+    assert PostProcess(zones=ZONES).as_dict()["zones"]["boxes_per_class"] == {"zone_b": 1, "zone_a": 1}   # old runs: 1 each
+    for bad in ({"zone_b": 0}, {"zone_b": 21}, {"zone_b": 1.5}, {"zone_b": True}, {"zone_b": "2"}, {"": 2}, ["zone_b"],
+                {"DataMatrix": 2}):
+        with pytest.raises(ValueError):
+            PostProcess.from_dict({"zones": {"model": "m.pt", "classes": ["zone_b"], "boxes_per_class": bad}})
+    with pytest.raises(ValueError):                         # default classes: checked once the model's classes are known
+        PostProcess.from_dict({"zones": {"model": "m.pt", "boxes_per_class": {"DataMatrix": 2}}}).with_model(
+            Path("/x/m.pt"), ["zone_b", "DataMatrix"])
 
 
 def test_an_ignored_class_is_zeroed_even_inside_a_kept_zone():
     amap = np.ones((200, 200), np.float32)
-    boxes = [box("4point", 20, 20, 120, 80), box("DataMatrix", 100, 60, 120, 80)]
+    boxes = [box("zone_b", 20, 20, 120, 80), box("DataMatrix", 100, 60, 120, 80)]
     gated, info = gate_map(amap, card(), PostProcess(zones=ZONES), 200, 200, boxes)
     assert gated[30, 30] == 1 and gated[70, 110] == 0 and gated[70, 90] == 1 and gated[150, 160] == 0
     assert info["gate"] == "kept_classes+zero_ignored"
@@ -182,7 +232,7 @@ def test_when_yolo_finds_no_kept_zone_the_whole_map_is_kept():
 
 def test_green_is_zeroed_after_the_zones_and_reported():
     rgb, amap = card(), np.ones((200, 200), np.float32)
-    boxes = [box("4point", 20, 20, 120, 80), box("2tube", 130, 140, 190, 190)]
+    boxes = [box("zone_b", 20, 20, 120, 80), box("zone_a", 130, 140, 190, 190)]
     gated, info = gate_map(amap, rgb, PostProcess(zones=ZONES, green=True, closing_radius=0), 200, 200, boxes)
     assert gated[30, 30] == 0 and gated[45, 65] == 1 and gated[150, 160] == 1 and gated[5, 5] == 0
     assert info["gate"] == "kept_classes+suppress_green" and 0.05 < info["green_ratio"] < 0.2
@@ -193,7 +243,7 @@ def test_green_is_zeroed_after_the_zones_and_reported():
 
 def test_the_map_may_be_finer_or_coarser_than_the_model_input():
     amap = np.ones((100, 100), np.float32)                                      # a 100x100 map for a 200 px input
-    gated, _ = gate_map(amap, card(), PostProcess(zones=ZONES), 200, 200, [box("4point", 20, 20, 120, 80)])
+    gated, _ = gate_map(amap, card(), PostProcess(zones=ZONES), 200, 200, [box("zone_b", 20, 20, 120, 80)])
     assert gated.shape == (100, 100) and gated[25, 35] == 1 and gated[75, 75] == 0
 
 
@@ -259,7 +309,7 @@ def test_aupro_to_fpr_is_the_standard_aupro_for_an_ungated_map_within_a_little()
 def classes_read(monkeypatch):
     """Reading a model's classes loads it in another process: here it is a table, and the reads are counted."""
     from backend.app.services import yolo_models
-    table, reads = {"zones.pt": ["4point", "2tube", "DataMatrix"], "card.pt": ["pcb_card"]}, []
+    table, reads = {"zones.pt": ["zone_b", "zone_a", "DataMatrix"], "card.pt": ["board_zone"]}, []
 
     def read(path):
         reads.append(path.name)
@@ -276,14 +326,14 @@ def test_a_projects_models_are_its_pt_files_with_their_classes(tmp_path, classes
         (tmp_path / name).write_bytes(b"x" * 10)
     models = YoloModels(tmp_path)
     listing = models.listing()
-    assert [(m["name"], m["classes"]) for m in listing] == [("broken.pt", None), ("card.pt", ["pcb_card"]),
-                                                            ("zones.pt", ["4point", "2tube", "DataMatrix"])]
+    assert [(m["name"], m["classes"]) for m in listing] == [("broken.pt", None), ("card.pt", ["board_zone"]),
+                                                            ("zones.pt", ["zone_b", "zone_a", "DataMatrix"])]
     assert YoloModels(tmp_path / "missing").listing() == []
     before = len(classes_read)
     models.listing()
     assert classes_read[before:] == ["broken.pt"]                                  # the readable ones come from their cache file
     (tmp_path / "zones.pt").write_bytes(b"y" * 20)                                 # the model changes: read again
-    assert models.classes(tmp_path / "zones.pt") == ["4point", "2tube", "DataMatrix"] and classes_read[-1] == "zones.pt"
+    assert models.classes(tmp_path / "zones.pt") == ["zone_b", "zone_a", "DataMatrix"] and classes_read[-1] == "zones.pt"
 
 
 def test_only_a_model_of_the_folder_can_be_chosen(tmp_path, classes_read):
@@ -292,7 +342,7 @@ def test_only_a_model_of_the_folder_can_be_chosen(tmp_path, classes_read):
     (tmp_path.parent / "outside.pt").write_bytes(b"x")
     models = YoloModels(tmp_path)
     path, classes = models.resolve("zones.pt")
-    assert path == (tmp_path / "zones.pt").resolve() and classes == ["4point", "2tube", "DataMatrix"]
+    assert path == (tmp_path / "zones.pt").resolve() and classes == ["zone_b", "zone_a", "DataMatrix"]
     for bad in ("../outside.pt", str(tmp_path.parent / "outside.pt"), "nope.pt", "", None, "zones.PT", "zones.pt/"):
         with pytest.raises(ValueError, match="Choose a YOLO model"):
             models.resolve(bad)
@@ -321,15 +371,15 @@ def test_the_gated_evaluation_scores_what_is_left_and_records_what_was_done(tmp_
 
     class FakeDetector:
         def __init__(self, path, confidence, device):
-            self.names = ["4point", "DataMatrix"]
+            self.names = ["zone_b", "DataMatrix"]
 
         def detect(self, image_path):
-            return [box("4point", 20, 20, 120, 80)] if not str(image_path).endswith("g1.png") else []
+            return [box("zone_b", 20, 20, 120, 80)] if not str(image_path).endswith("g1.png") else []
 
     monkeypatch.setattr(yolo_zones, "ZoneDetector", FakeDetector)
     batch = (torch.stack([torch.full((3, size, size), float(label)) for label in labels]), torch.zeros(4, 1, size, size),
              torch.tensor(labels), [str(path) for path in images])
-    post = PostProcess(zones=ZoneOptions("m.pt", 0.4, ("4point",), "/x/m.pt", ("4point", "DataMatrix")), green=False)
+    post = PostProcess(zones=ZoneOptions("m.pt", 0.4, ("zone_b",), "/x/m.pt", ("zone_b", "DataMatrix")), green=False)
     log = []
     metrics = runner._evaluate_gated(Stub(), [batch], images, labels, post, torch.device("cpu"), 200, 200, False,
                                      {"test_samples": 4}, tmp_path / "out", log.append)
@@ -338,7 +388,7 @@ def test_the_gated_evaluation_scores_what_is_left_and_records_what_was_done(tmp_
     rows = list(csv.DictReader((tmp_path / "out/gated_scores.csv").open()))
     assert [row["Image"] for row in rows] == ["g0.png", "g1.png", "b0.png", "b1.png"]
     assert [row["Gate"] for row in rows] == ["kept_classes", "fallback_full_heatmap", "kept_classes", "kept_classes"]
-    assert json.loads(rows[0]["YOLO_Boxes"])[0]["class"] == "4point" and json.loads(rows[1]["YOLO_Boxes"]) == []
+    assert json.loads(rows[0]["YOLO_Boxes"])[0]["class"] == "zone_b" and json.loads(rows[1]["YOLO_Boxes"]) == []
     assert (tmp_path / "out/metrics.json").is_file() and (tmp_path / "out/individual_scores.csv").is_file()
     assert any("YOLO model: m.pt" in line for line in log) and any("Post-processing:" in line for line in log)
     scores = [float(row["Score"]) for row in rows]
@@ -351,8 +401,8 @@ def test_the_gated_evaluation_scores_what_is_left_and_records_what_was_done(tmp_
 @pytest.fixture()
 def evaluating(client, admin, data_root, classes_read):
     from conftest import create_project, make_checkpoint, make_ready_dataset
-    project = create_project(admin, "Globex", "pcb_demo")
-    root = data_root / "Globex/pcb_demo"
+    project = create_project(admin, "Globex", "demo_project")
+    root = data_root / "Globex/demo_project"
     make_checkpoint(root / "checkpoints/m.pth", {"backbone": "dinov2reg_vit_small_14"})
     make_ready_dataset(root / "datasets", "DS")
     (root / "yolo_models").mkdir(exist_ok=True)
@@ -371,7 +421,7 @@ def config_of(response):
 
 def test_the_project_lists_its_yolo_models_for_the_form(client, evaluating):
     body = client.get("/api/yolo-models", params={"project_id": evaluating["id"]}).json()
-    assert [(m["name"], m["classes"]) for m in body["models"]] == [("zones.pt", ["4point", "2tube", "DataMatrix"])]
+    assert [(m["name"], m["classes"]) for m in body["models"]] == [("zones.pt", ["zone_b", "zone_a", "DataMatrix"])]
 
 
 def test_a_new_project_has_a_yolo_models_folder(client, admin):
@@ -381,25 +431,26 @@ def test_a_new_project_has_a_yolo_models_folder(client, admin):
 
 
 def test_the_chosen_post_processing_is_recorded_for_the_worker(client, evaluating):
-    response = start(client, evaluating, postprocess={"zones": {"model": "zones.pt", "confidence": 0.5, "classes": ["4point"]},
+    response = start(client, evaluating, postprocess={"zones": {"model": "zones.pt", "confidence": 0.5, "classes": ["zone_b"]},
                                                       "green": True, "closing_radius": 4, "closing_iterations": 3})
     assert response.status_code == 200, response.text
     saved = config_of(response)["postprocess"]
-    assert saved["zones"] == {"model": "zones.pt", "confidence": 0.5, "classes": ["4point"], "ignored_classes": ["2tube", "DataMatrix"],
-                              "yolo_classes": ["4point", "2tube", "DataMatrix"], "path": str((evaluating["root"] / "yolo_models/zones.pt").resolve())}
+    assert saved["zones"] == {"model": "zones.pt", "confidence": 0.5, "classes": ["zone_b"], "boxes_per_class": {"zone_b": 1},
+                              "ignored_classes": ["zone_a", "DataMatrix"],
+                              "yolo_classes": ["zone_b", "zone_a", "DataMatrix"], "path": str((evaluating["root"] / "yolo_models/zones.pt").resolve())}
     assert (saved["green"], saved["closing_radius"], saved["closing_iterations"]) == (True, 4, 3)
     assert "zones.pt" in saved["label"] and "closing radius 4, 3 iterations" in saved["label"]
 
 
 def test_the_default_classes_are_settled_when_the_run_starts(client, evaluating):
     saved = config_of(start(client, evaluating, postprocess={"zones": {"model": "zones.pt"}}))["postprocess"]
-    assert saved["zones"]["classes"] == ["4point", "2tube"] and saved["zones"]["ignored_classes"] == ["DataMatrix"]
+    assert saved["zones"]["classes"] == ["zone_b", "zone_a"] and saved["zones"]["ignored_classes"] == ["DataMatrix"]
     assert saved["zones"]["confidence"] == 0.4 and saved["green"] is False
 
 
 def test_a_class_is_matched_without_regard_to_case(client, evaluating):
-    saved = config_of(start(client, evaluating, postprocess={"zones": {"model": "zones.pt", "classes": ["DATAMATRIX", "4POINT"]}}))
-    assert saved["postprocess"]["zones"]["classes"] == ["DataMatrix", "4point"]
+    saved = config_of(start(client, evaluating, postprocess={"zones": {"model": "zones.pt", "classes": ["DATAMATRIX", "ZONE_B"]}}))
+    assert saved["postprocess"]["zones"]["classes"] == ["DataMatrix", "zone_b"]
 
 
 def test_a_request_cannot_choose_a_file_outside_the_project(client, evaluating):
@@ -433,7 +484,7 @@ def test_invalid_options_are_refused(client, evaluating, bad):
 
 def test_an_unknown_class_says_what_the_model_detects(client, evaluating):
     refused = start(client, evaluating, postprocess={"zones": {"model": "zones.pt", "classes": ["3Tubes"]}})
-    assert refused.status_code == 400 and "no class 3Tubes" in refused.json()["error"] and "4point, 2tube, DataMatrix" in refused.json()["error"]
+    assert refused.status_code == 400 and "no class 3Tubes" in refused.json()["error"] and "zone_b, zone_a, DataMatrix" in refused.json()["error"]
 
 
 def test_a_converted_dataset_cannot_be_post_processed(client, evaluating):

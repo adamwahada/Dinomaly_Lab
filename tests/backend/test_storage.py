@@ -9,8 +9,8 @@ from backend.app.storage import ProjectStorage, check_slug, project_containing, 
 
 @pytest.mark.parametrize(("name", "slug"), [
     ("Globex", "Globex"),
-    ("pcb_demo", "pcb_demo"),
-    ("PCB demo / POC", "PCB_demo_POC"),
+    ("demo_project", "demo_project"),
+    ("Demo / POC", "Demo_POC"),
     ("../../etc/passwd", "etc_passwd"),
     ("  .hidden  ", "hidden"),
     ("Café Électronique", "Cafe_Electronique"),
@@ -49,12 +49,12 @@ def test_project_storage_cannot_escape_through_a_symlink(tmp_path):
 
 def test_project_containing_follows_legacy_links(tmp_path):
     root = tmp_path / "data"
-    storage = ProjectStorage.at(root, "Globex", "pcb_demo").ensure()
-    (root / "datasets").symlink_to("Globex/pcb_demo/datasets")
-    (storage.datasets / "F1_TOP").mkdir()
-    found = project_containing(root, root / "datasets" / "F1_TOP", "datasets")
+    storage = ProjectStorage.at(root, "Globex", "demo_project").ensure()
+    (root / "datasets").symlink_to("Globex/demo_project/datasets")
+    (storage.datasets / "PARTS_A").mkdir()
+    found = project_containing(root, root / "datasets" / "PARTS_A", "datasets")
     assert found == storage
-    assert project_containing(root, root / "datasets" / "F1_TOP", "checkpoints") is None
+    assert project_containing(root, root / "datasets" / "PARTS_A", "checkpoints") is None
     assert project_containing(root, tmp_path, "datasets") is None
 
 

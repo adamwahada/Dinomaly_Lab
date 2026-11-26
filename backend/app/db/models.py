@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
-    Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, func, text,
+    BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, func, text,
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.dialects.postgresql import JSONB
@@ -256,3 +256,55 @@ class SessionTag(Base):
     tags: Mapped[list] = mapped_column(JSONB, nullable=False)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_by: Mapped[dict | None] = mapped_column(JSONB)
+
+
+class DatasetTrash(Base):
+    """One entry of a dataset's deleted box (the hidden `.trash/<id>/` folder inside the dataset): an image with its
+    mask, or a mask alone (`kind` "mask": the mask of an image that was moved to a good group). The files stay until
+    someone wipes the entry; `state` says whether it is still in the box, was restored, or was wiped for good."""
+
+    __tablename__ = "dataset_trash"
+    __table_args__ = (
+        CheckConstraint("state IN ('in_box', 'restored', 'wiped')", name="ck_dataset_trash_state"),
+        CheckConstraint("kind IN ('image', 'mask')", name="ck_dataset_trash_kind"),
+        Index("dataset_trash_box", "project_id", "dataset", "state"),
+    )
+
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    dataset: Mapped[str] = mapped_column(String(255), nullable=False)
+    category: Mapped[str | None] = mapped_column(String(255))
+    kind: Mapped[str] = mapped_column(String(8), nullable=False, default="image")
+    image_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    from_group: Mapped[str] = mapped_column(String(32), nullable=False)
+    mask_name: Mapped[str | None] = mapped_column(String(255))
+    bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    state: Mapped[str] = mapped_column(String(8), nullable=False, default="in_box")
+    trashed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    trashed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    resolved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DatasetImageEvent(Base):
+    """History of the images of a dataset: a move between groups, a deletion into the deleted box, a restore, a wipe.
+    The dataset is named as it was at the time (a rename of the dataset rewrites it)."""
+
+    __tablename__ = "dataset_image_events"
+    __table_args__ = (
+        CheckConstraint("action IN ('moved', 'deleted', 'restored', 'purged')", name="ck_dataset_image_events_action"),
+        Index("dataset_image_events_dataset", "project_id", "dataset", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    dataset: Mapped[str] = mapped_column(String(255), nullable=False)
+    category: Mapped[str | None] = mapped_column(String(255))
+    image_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    action: Mapped[str] = mapped_column(String(12), nullable=False)
+    from_group: Mapped[str | None] = mapped_column(String(32))
+    to_group: Mapped[str | None] = mapped_column(String(32))
+    mask_note: Mapped[str | None] = mapped_column(String(160))
+    trash_id: Mapped[str | None] = mapped_column(String(16))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

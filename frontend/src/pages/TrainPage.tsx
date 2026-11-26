@@ -282,7 +282,7 @@ export function TrainPage() {
                   <p className="warn" id="selected-gone">This dataset is no longer ready for training (it was changed or removed).</p>
                 )}
                 <label htmlFor="checkpoint">Checkpoint name</label>
-                <input id="checkpoint" required placeholder="f2_bottom_v1" value={form.checkpoint_name}
+                <input id="checkpoint" required placeholder="my_model_v1" value={form.checkpoint_name}
                   onChange={(event) => update("checkpoint_name", event.target.value)} />
                 <p className="meta" id="checkpoint-preview">
                   When training finishes this is copied to {defaults.checkpoint_root}/{checkpointFile}

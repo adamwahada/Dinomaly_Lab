@@ -22,7 +22,7 @@ from pathlib import Path
 from sqlalchemy import update
 
 from backend.app.db.engine import transaction
-from backend.app.db.models import CheckpointArchive, EvaluationJob, SessionTag, TrainingJob
+from backend.app.db.models import CheckpointArchive, DatasetImageEvent, DatasetTrash, EvaluationJob, SessionTag, TrainingJob
 from backend.app.repositories.job_repository import JobRepository
 from backend.app.services.asset_service import AssetService, _inside, single_name
 from backend.app.services.checkpoint_service import _load_metadata, checkpoint_file
@@ -168,6 +168,9 @@ class RenameService:
                     session.execute(update(SessionTag).where(SessionTag.project_id == scope.id,
                                                               SessionTag.experiment_name == before)
                                     .values(experiment_name=after))
+                for table in (DatasetTrash, DatasetImageEvent):  # the deleted box and the history follow the new name
+                    session.execute(update(table).where(table.project_id == scope.id, table.dataset == old)
+                                    .values(dataset=new))
                 session.flush()
             except BaseException:
                 self._run(undo)

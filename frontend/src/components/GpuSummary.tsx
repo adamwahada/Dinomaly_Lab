@@ -22,9 +22,25 @@ function gpuWork(processes: GpuProcess[]): GpuProcess[] {
   return grouped;
 }
 
+function duration(seconds: number): string {
+  if (seconds >= 86400) return `${Math.floor(seconds / 86400)} d ${Math.floor((seconds % 86400) / 3600)} h`;
+  if (seconds >= 3600) return `${Math.floor(seconds / 3600)} h ${Math.floor((seconds % 3600) / 60)} min`;
+  return `${Math.max(1, Math.floor(seconds / 60))} min`;
+}
+
 function ProcessLine({ item }: { item: GpuProcess }) {
   const memory = `${item.memory_mib} MiB VRAM`;
-  if (!item.dataset) return <li>{`${item.name} · pid ${item.pid} · ${memory}`}</li>;
+  if (!item.dataset) {
+    // Not one of this platform's jobs: say what it is (its service, the program and how long it has run), not only a pid.
+    const running = item.running_for_s !== undefined ? ` · running ${duration(item.running_for_s)}` : "";
+    return (
+      <li>
+        <strong>{item.owner ? `${item.owner} (outside this platform)` : `${item.name} (outside this platform)`}</strong>
+        <br />
+        <span className="meta">{`${item.command || item.name} · pid ${item.pid}${running} · ${memory}`}</span>
+      </li>
+    );
+  }
   const action = item.activity === "evaluation" ? "Evaluating" : "Training";
   const path = item.dataset_path && item.dataset_path !== item.dataset ? `${item.dataset_path} · ${memory}` : memory;
   return (

@@ -43,12 +43,16 @@ class VisualizationService:
         summary = read_json(folder / "visualization.json")
         if not isinstance(summary, dict):
             return None
+        postprocess = summary.get("postprocess")
+        if isinstance(postprocess, dict) and isinstance(postprocess.get("zones"), dict):  # the model's server path stays on the server
+            postprocess = {**postprocess, "zones": {key: value for key, value in postprocess["zones"].items() if key != "path"}}
         return {
             "run": folder.name,
             "dataset": Path(str(summary.get("dataset_path") or "")).name,
             **{key: summary.get(key) for key in (
                 "mode", "threshold", "threshold_source", "thresholds", "matrix", "samples", "rendered", "limit", "counts",
-                "categories", "dataset_path", "input_mode", "created_at_utc")},
+                "categories", "dataset_path", "input_mode", "created_at_utc", "postprocess_summary")},
+            "postprocess": postprocess or None,
         }
 
     def runs(self, scope: ProjectScope, checkpoint: str) -> list[dict]:
@@ -65,11 +69,31 @@ class VisualizationService:
         found.sort(key=lambda item: (item.get("created_at_utc") or "", item["run"]), reverse=True)
         return found
 
+    @staticmethod
+    def _count(records: list[dict]) -> dict:
+        real_bad = [item.get("label") == 1 for item in records]
+        said_bad = [item.get("decision") == "bad" for item in records]
+        pairs = list(zip(real_bad, said_bad))
+        return {"tn": pairs.count((False, False)), "fp": pairs.count((False, True)),
+                "fn": pairs.count((True, False)), "tp": pairs.count((True, True)), "total": len(pairs)}
+
+    def _with_matrix(self, summary: dict | None, records: list[dict]) -> dict | None:
+        """A run made before the confusion matrix was saved has none in its summary. When every test image was drawn,
+        its records hold each image's real class and the model's decision, so the same counts are made from them."""
+        if not summary or summary.get("matrix") or not records or summary.get("rendered") != summary.get("samples") \
+                or len(records) != summary.get("samples"):
+            return summary
+        categories = sorted({item["category"] for item in records if item.get("category")})
+        matrix = {"all": self._count(records),
+                  "categories": {name: self._count([item for item in records if item.get("category") == name]) for name in categories}}
+        return {**summary, "matrix": matrix, "matrix_from_records": True}
+
     def result(self, scope: ProjectScope, checkpoint: str, run: str) -> dict:
         """One run: its summary and the list of images with their classification."""
         folder = self._run(scope, checkpoint, run)
         records = read_json(folder / "records.json")
-        return {"summary": self._summary(folder), "records": records if isinstance(records, list) else []}
+        records = records if isinstance(records, list) else []
+        return {"summary": self._with_matrix(self._summary(folder), records), "records": records}
 
     def panel(self, scope: ProjectScope, checkpoint: str, run: str, panel: str) -> Path:
         folder = self._run(scope, checkpoint, run)

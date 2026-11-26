@@ -17,6 +17,7 @@ APP_QUERY = ["--query-compute-apps=pid,process_name,used_gpu_memory", "--format=
 TRAINING_MARKERS = (
     "dinomaly", "train", "torch", "pytorch", "cuda", "pcb_scripts", "dashboard.py", "dinov2", "dinov3",
 )
+CLOCK_TICKS = 100  # /proc counts process start times in 1/100 s on every Linux the platform runs on
 DATASET_FLAGS = ("--data_path", "--dataset_path", "--dataset", "--data")
 
 
@@ -180,6 +181,41 @@ class GpuService:
         shown = self._dataset_for_display(dataset)
         return {"dataset_path": shown, "dataset": Path(shown).name, "activity": activity or "training"}
 
+    def _owner(self, pid: int) -> str | None:
+        """The systemd service or container a process runs in, from its cgroup (readable without privileges)."""
+        for line in self._proc_text(pid, "cgroup").splitlines():
+            unit = line.rsplit("/", 1)[-1].strip()
+            if unit.startswith(("docker-", "containerd-", "cri-containerd-")) and unit.endswith(".scope"):
+                return "container " + unit.split("-", 1)[-1].removesuffix(".scope")[:12]
+            if unit.endswith(".service"):
+                return unit.removesuffix(".service")
+        return None
+
+    def _running_for(self, pid: int) -> int | None:
+        """Seconds since the process started (its start tick against the host's uptime)."""
+        try:
+            started = int(self._proc_text(pid, "stat").rsplit(")", 1)[1].split()[19])
+            uptime = float((self.host_proc / "uptime").read_text().split()[0])
+        except (IndexError, ValueError, OSError):
+            return None
+        return max(0, int(uptime - started / CLOCK_TICKS))
+
+    def describe_other(self, pid: int) -> dict:
+        """What a GPU process that is not a platform job is: the program and its arguments (paths cut to file names),
+        the service or container it belongs to, and for how long it has been running."""
+        args: list[str] = []
+        for ancestor in self.ancestors(pid):
+            args = self._cmdline(ancestor)
+            if args:
+                break
+        words = [Path(args[0]).name] if args else []
+        if args and words[0].lower().startswith("python") and len(args) > 1:
+            words = [Path(args[1]).name if not args[1].startswith("-") else args[1]] + args[2:]
+        command = " ".join(word if len(word) < 60 else word[:57] + "…" for word in words)
+        described = {key: value for key, value in (
+            ("command", command[:160] or None), ("owner", self._owner(pid)), ("running_for_s", self._running_for(pid))) if value}
+        return described
+
     def _training_like(self, pid: int, memory_mib: int, process_name: str) -> bool:
         if memory_mib >= self.blocker_vram_mib:
             return True
@@ -210,13 +246,16 @@ class GpuService:
             pid = int(row[0])
             name = Path(row[1].strip()).name
             memory_mib = int(float(row[2]))
+            work = self.describe_compute_process(pid)
             processes.append({
                 "pid": pid,
                 "name": name,
                 "memory_mib": memory_mib,
                 # Same rule as a launch (readiness): a small process that is not a training does not hold the GPU.
                 "blocking": self._training_like(pid, memory_mib, name),
-                **self.describe_compute_process(pid),
+                **work,
+                # What a process outside the platform's jobs is (the program, its service, how long it has run).
+                **({} if work else self.describe_other(pid)),
             })
         report = {"gpus": gpus, "processes": processes, "busy": any(item["blocking"] for item in processes),
                   "source": "nvidia-smi", "sampled_at": utc_now()}

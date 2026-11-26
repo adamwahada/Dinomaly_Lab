@@ -14,8 +14,8 @@ from test_deletes import add_job
 
 @pytest.fixture()
 def project(client, admin, data_root):
-    created = create_project(admin, "Globex", "pcb_demo")
-    root = data_root / "Globex/pcb_demo/datasets"
+    created = create_project(admin, "Globex", "demo_project")
+    root = data_root / "Globex/demo_project/datasets"
     make_raw_folder(root, "raw")
     return {"id": created["id"], "datasets": root}
 

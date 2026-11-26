@@ -19,9 +19,9 @@ from training.workers import evaluation_worker
 
 @pytest.fixture()
 def world(app, client, admin, data_root):
-    project = create_project(admin, "Globex", "pcb_demo")
+    project = create_project(admin, "Globex", "demo_project")
     other = create_project(admin, "Acme", "welding")
-    root = data_root / "Globex/pcb_demo"
+    root = data_root / "Globex/demo_project"
     make_ready_dataset(root / "datasets", "DS")
     make_checkpoint(root / "checkpoints/model.pth")
     make_checkpoint(data_root / "Acme/welding/checkpoints/weld.pth")
@@ -93,20 +93,20 @@ def test_the_choices_are_checked(client, world):
 def test_a_multi_class_dataset_takes_a_threshold_per_category(app, client, world):
     from dataset_ops.categories import mark_categories
     multi = world["root"] / "datasets/MULTI"
-    for category in ("2tube", "4point"):
+    for category in ("zone_a", "zone_b"):
         make_ready_dataset(multi, category)
     mark_categories(multi)
     base = {"dataset_path": str(multi), "mode": "heatmap"}
-    done = start(client, world, **base, thresholds={"2tube": "0.03", "4point": ""})
+    done = start(client, world, **base, thresholds={"zone_a": "0.03", "zone_b": ""})
     assert done.status_code == 200, done.text
     config = json.loads((Path(done.json()["job"]["output_dir"]) / "config.json").read_text())
-    assert config["visualize"]["thresholds"] == {"2tube": 0.03}                  # the empty one is left to its own best threshold
+    assert config["visualize"]["thresholds"] == {"zone_a": 0.03}                  # the empty one is left to its own best threshold
     with transaction(app.state.sessions) as session:
         session.query(EvaluationJob).delete()
-    for bad, why in (({"nope": "0.1"}, "not a category"), ({"2tube": "x"}, "must be a number"), ({"2tube": "-1"}, "positive"), ("abc", "list of category")):
+    for bad, why in (({"nope": "0.1"}, "not a category"), ({"zone_a": "x"}, "must be a number"), ({"zone_a": "-1"}, "positive"), ("abc", "list of category")):
         refused = start(client, world, **base, thresholds=bad)
         assert refused.status_code == 400 and why in refused.json()["error"], (bad, refused.text)
-    plain = start(client, world, thresholds={"2tube": "0.1"})                     # a dataset without categories
+    plain = start(client, world, thresholds={"zone_a": "0.1"})                     # a dataset without categories
     assert plain.status_code == 400 and "no categories" in plain.json()["error"]
 
 
@@ -221,3 +221,112 @@ def test_an_evaluation_is_deleted_by_an_administrator_only_and_not_while_it_is_w
         assert admin.delete(f"/api/projects/{world['id']}/checkpoints/model.pth/evaluations/{name}").status_code == 404, name
     assert admin.delete(f"/api/projects/{world['other']}/checkpoints/model.pth/evaluations/evaluation_v1").status_code == 404   # not this project's
     assert keep.is_dir()
+
+
+def test_a_run_saved_without_a_matrix_gets_one_made_from_its_records(client, world):
+    folder = make_run(world)
+    summary = json.loads((folder / "visualization.json").read_text())
+    del summary["matrix"]                                             # as the runs made before the matrix was saved
+    records = json.loads((folder / "records.json").read_text())
+    records += [
+        {**records[0], "id": 3, "image": "c.png", "score": 0.2, "decision": "good", "correct": False},   # a missed anomaly
+        {**records[1], "id": 4, "image": "d.png", "score": 0.8, "decision": "bad", "correct": False}]    # a false alarm
+    (folder / "records.json").write_text(json.dumps(records))
+    (folder / "visualization.json").write_text(json.dumps({**summary, "samples": 4, "rendered": 4}))
+    params = {"project_id": world["id"], "checkpoint": "model.pth", "name": "visualization_v1"}
+    result = client.get("/api/visualization", params=params).json()
+    assert result["summary"]["matrix"] == {"all": {"tn": 1, "fp": 1, "fn": 1, "tp": 1, "total": 4}, "categories": {}}
+    assert result["summary"]["matrix_from_records"] is True
+    # drawn images only (a sample of the test images): no matrix is invented
+    (folder / "visualization.json").write_text(json.dumps({**summary, "samples": 40, "rendered": 4}))
+    assert client.get("/api/visualization", params=params).json()["summary"]["matrix"] is None
+
+
+def test_a_stored_matrix_is_kept_and_categories_are_counted_each(client, world):
+    folder = make_run(world)
+    params = {"project_id": world["id"], "checkpoint": "model.pth", "name": "visualization_v1"}
+    kept = client.get("/api/visualization", params=params).json()["summary"]
+    assert kept["matrix"]["all"]["total"] == 2 and "matrix_from_records" not in kept
+    summary = json.loads((folder / "visualization.json").read_text())
+    del summary["matrix"]
+    records = json.loads((folder / "records.json").read_text())
+    for item, name in zip(records, ("zone_a", "zone_b")):
+        item["category"] = name
+    (folder / "records.json").write_text(json.dumps(records))
+    (folder / "visualization.json").write_text(json.dumps({**summary, "categories": ["zone_a", "zone_b"]}))
+    matrix = client.get("/api/visualization", params=params).json()["summary"]["matrix"]
+    assert matrix["categories"] == {"zone_a": {"tn": 0, "fp": 0, "fn": 0, "tp": 1, "total": 1},
+                                    "zone_b": {"tn": 1, "fp": 0, "fn": 0, "tp": 0, "total": 1}}
+
+
+# -- post-processing (the evaluation's options, applied to the map before it is scored and drawn) -------------------
+
+@pytest.fixture()
+def yolo(world, monkeypatch):
+    from backend.app.services import yolo_models
+    monkeypatch.setattr(yolo_models, "read_classes", lambda path: ["zone_b", "zone_a", "DataMatrix"])
+    (world["root"] / "yolo_models").mkdir(exist_ok=True)
+    (world["root"] / "yolo_models/zones.pt").write_bytes(b"model")
+    return world
+
+
+def config_of(response):
+    return json.loads((Path(response.json()["job"]["output_dir"]) / "config.json").read_text())
+
+
+def test_the_post_processing_is_recorded_like_an_evaluations_and_reaches_the_worker(app, client, yolo, monkeypatch):
+    post = {"zones": {"model": "zones.pt", "confidence": 0.5, "classes": ["zone_b"]}, "green": True,
+            "closing_radius": 4, "closing_iterations": 3}
+    done = start(client, yolo, mode="boxes", postprocess=post)
+    assert done.status_code == 200, done.text
+    saved = config_of(done)["postprocess"]
+    assert saved["zones"]["model"] == "zones.pt" and saved["zones"]["classes"] == ["zone_b"]
+    assert saved["zones"]["path"] == str((yolo["root"] / "yolo_models/zones.pt").resolve())   # set by the platform
+    assert (saved["green"], saved["closing_radius"], saved["closing_iterations"]) == (True, 4, 3)
+    seen = []
+    monkeypatch.setattr(evaluation_worker, "run_visualization",
+                        lambda checkpoint, dataset, output, options, overrides, log: seen.append(overrides) or {"rendered": 1})
+    evaluation_worker.run(_job_id(app), app.state.sessions)
+    assert seen[0]["postprocess"] == saved
+
+
+def test_without_post_processing_a_visualization_is_as_it_was(app, client, world, monkeypatch):
+    for body in ({}, {"postprocess": None}, {"postprocess": {"zones": False, "green": False}}):
+        done = start(client, world, **body)
+        assert done.status_code == 200, done.text
+        assert "postprocess" not in config_of(done)
+        seen = []
+        monkeypatch.setattr(evaluation_worker, "run_visualization",
+                            lambda checkpoint, dataset, output, options, overrides, log: seen.append(overrides) or {"rendered": 1})
+        evaluation_worker.run(_job_id(app), app.state.sessions)
+        assert "postprocess" not in seen[0]
+
+
+@pytest.mark.parametrize("bad", [{"green": True, "closing_radius": 99}, {"zones": {"model": "missing.pt"}},
+                                 {"zones": {"model": "zones.pt", "classes": ["nope"]}}, {"zones": {"model": "zones.pt", "confidence": 2}}])
+def test_invalid_post_processing_is_refused_before_anything_is_made(client, yolo, bad):
+    refused = start(client, yolo, postprocess=bad)
+    assert refused.status_code == 400
+    assert not (yolo["root"] / "checkpoints/evaluations").exists()
+
+
+def test_a_converted_dataset_cannot_be_visualized_with_post_processing(client, yolo):
+    (Path(yolo["dataset"]) / "hs_conversion_summary.json").write_text("{}")
+    refused = start(client, yolo, postprocess={"green": True})
+    assert refused.status_code == 400 and "plain RGB" in refused.json()["error"]
+    assert start(client, yolo).status_code == 200                       # without post-processing it is allowed, as before
+
+
+def test_a_saved_run_shows_its_post_processing_without_the_models_server_path(client, world):
+    folder = make_run(world)
+    summary = json.loads((folder / "visualization.json").read_text())
+    summary["postprocess"] = {"label": "green ignored (no closing)", "green": True,
+                              "zones": {"model": "zones.pt", "classes": ["zone_b"], "path": "/srv/secret/zones.pt"}}
+    summary["postprocess_summary"] = {"images": 2, "green_zeroed": 2}
+    (folder / "visualization.json").write_text(json.dumps(summary))
+    run = client.get("/api/visualization", params={"project_id": world["id"], "checkpoint": "model.pth", "name": "visualization_v1"}).json()
+    shown = run["summary"]["postprocess"]
+    assert shown["label"] == "green ignored (no closing)" and "path" not in shown["zones"] and shown["zones"]["model"] == "zones.pt"
+    assert run["summary"]["postprocess_summary"] == {"images": 2, "green_zeroed": 2}
+    plain = client.get("/api/visualizations", params={"project_id": world["id"], "checkpoint": "model.pth"}).json()["visualizations"][0]
+    assert plain["postprocess"]["label"] == "green ignored (no closing)" and "/srv/secret" not in json.dumps(plain)

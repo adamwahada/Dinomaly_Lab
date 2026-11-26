@@ -86,7 +86,7 @@ class CloneService:
         final = datasets / new_name
         with self.assets.busy(scope.id, folder.name, new_name):
             try:
-                shutil.copytree(folder, staging, symlinks=False)
+                shutil.copytree(folder, staging, symlinks=False, ignore=shutil.ignore_patterns(".trash"))  # not the deleted box
                 open_to_group(staging)
                 write_clone_info(staging, {"cloned_from": folder.name, "cloned_at": now_utc(),
                                            "converted_to": inherited, "converted_at": now_utc() if inherited else ""})

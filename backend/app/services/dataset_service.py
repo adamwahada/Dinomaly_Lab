@@ -10,6 +10,7 @@ from dataset_ops.layout import (
     BAD_NAMES, GOOD_NAMES, IMAGE_SUFFIXES, count_images, dataset_counts, dataset_state, image_count, image_files, inside, layout_root_for,
     layout_status, list_ready_datasets, named_child,
 )
+from dataset_ops.image_groups import edit_info
 from dataset_ops.masks import bad_image_directory, find_mask_for_image, mask_directory
 from dataset_ops.previews import MAX_IMAGE_BYTES, webp_anomaly_overlay, webp_view
 from dataset_ops.split import prepare
@@ -112,6 +113,7 @@ class DatasetService:
             "anomaly_review": {
                 "dataset_relative": review["dataset_relative"], "count": review["image_total"],
             } if review else None,
+            "image_edit": edit_info(target, self.root),
             **self.folder_images(target),
             **status,
         }
@@ -136,6 +138,7 @@ class DatasetService:
             "images": review["images"],
             "image_total": review["image_total"],
             "image_kind": "anomaly_zones",
+            "image_edit": edit_info(layout / "test" / "bad", self.root) if bad_image_directory(layout) else None,
             "ready": False,
             "inside_ready": review["dataset_relative"] or None,
             "can_split": False,

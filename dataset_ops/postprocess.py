@@ -1,10 +1,11 @@
-"""Post-processing of an anomaly map, as `pcb_scripts/infer_yolo_gated_with_closing.py` does it.
+"""Post-processing of an anomaly map, as the original `infer_yolo_gated_with_closing.py` script (no longer in the repository) did it.
 
 The model runs on the whole image as it is; afterwards the anomaly map (blurred, at the model's resolution) is gated so
 that only what counts is kept:
 
-- zones: a YOLO model looks at the original image and finds the inspection zones (`dataset_ops.yolo_zones`). Only the best
-  box of each kept class counts: the map outside them is set to 0, and the boxes of the ignored classes are zeroed too.
+- zones: a YOLO model looks at the original image and finds the inspection zones (`dataset_ops.yolo_zones`). Of each kept
+  class the N most confident boxes count (N chosen per class, 1 by default): the map outside them is set to 0, and the
+  most confident box of each ignored class is zeroed too.
   When YOLO finds no kept zone the whole map is kept (a fallback, counted in the evaluation's summary).
 - green: zero the map on the green solder mask (HSV 35-100, saturation and value >= 25, opened 3 px), after a
   morphological closing of that mask (kernel 2r+1, `closing_iterations` times) that fills its small holes.
@@ -22,7 +23,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from dataset_ops.yolo_zones import DEFAULT_CONFIDENCE, default_classes, roi_mask_original
+from dataset_ops.yolo_zones import (DEFAULT_CONFIDENCE, MAX_BOXES_PER_CLASS, default_classes, roi_mask_original,
+                                     top_boxes_per_class)
 
 MAX_CLOSING_RADIUS = 15
 MAX_CLOSING_ITERATIONS = 5
@@ -40,6 +42,11 @@ class ZoneOptions:
     classes: tuple[str, ...] | None = None  # the kept classes; None = every one but the DataMatrix code
     path: str = ""                          # the model file, set by the platform (never taken from a request)
     yolo_classes: tuple[str, ...] = ()      # every class the model detects, set by the platform
+    boxes_per_class: tuple[tuple[str, int], ...] = ()   # (kept class, how many of its boxes count); a class not here: 1
+
+    def count(self, name: str) -> int:
+        """How many boxes of this class count (1 unless chosen otherwise)."""
+        return next((number for item, number in self.boxes_per_class if item.lower() == name.lower()), 1)
 
     @property
     def kept(self) -> tuple[str, ...]:
@@ -52,6 +59,7 @@ class ZoneOptions:
 
     def as_dict(self) -> dict:
         return {"model": self.model, "confidence": self.confidence, "classes": list(self.kept),
+                "boxes_per_class": {name: self.count(name) for name in self.kept},
                 "ignored_classes": list(self.ignored), "yolo_classes": list(self.yolo_classes), "path": self.path}
 
 
@@ -96,15 +104,29 @@ class PostProcess:
             if not isinstance(classes, list) or not classes or not all(isinstance(name, str) and name.strip() for name in classes):
                 raise ValueError("Choose at least one YOLO class to keep.")
             classes = tuple(dict.fromkeys(name.strip() for name in classes))
+        counts = value.get("boxes_per_class") or {}
+        if not isinstance(counts, dict) or not all(
+                isinstance(name, str) and name.strip() and isinstance(number, int) and not isinstance(number, bool)
+                and 1 <= number <= MAX_BOXES_PER_CLASS for name, number in counts.items()):
+            raise ValueError(f"The number of boxes kept per class is a whole number from 1 to {MAX_BOXES_PER_CLASS}.")
+        if classes is not None:
+            unknown = [name for name in counts if name.strip().lower() not in {item.lower() for item in classes}]
+            if unknown:
+                raise ValueError(f"A number of boxes is given for a class that is not kept: {', '.join(unknown)}.")
         path, known = "", ()
         if trusted:
             path, known = str(value.get("path") or ""), tuple(str(name) for name in value.get("yolo_classes") or ())
-        return ZoneOptions(model=value["model"].strip(), confidence=float(confidence), classes=classes, path=path, yolo_classes=known)
+        return ZoneOptions(model=value["model"].strip(), confidence=float(confidence), classes=classes, path=path, yolo_classes=known,
+                           boxes_per_class=tuple((name.strip(), number) for name, number in counts.items() if number != 1))
 
     def with_model(self, path: Path, yolo_classes: list[str]) -> "PostProcess":
         """The same options with the model file the platform found and the classes it detects, the kept ones settled."""
         assert self.zones is not None
         classes = self.zones.classes if self.zones.classes is not None else tuple(default_classes(yolo_classes))
+        kept = {name.lower() for name in classes}
+        unknown = [name for name, _ in self.zones.boxes_per_class if name.lower() not in kept]
+        if unknown:
+            raise ValueError(f"A number of boxes is given for a class that is not kept: {', '.join(unknown)}.")
         return replace(self, zones=replace(self.zones, path=str(path), yolo_classes=tuple(yolo_classes), classes=classes))
 
     def as_dict(self) -> dict:
@@ -112,8 +134,9 @@ class PostProcess:
         if self.zones:
             zones = self.zones
             ignored = f"; ignored: {', '.join(zones.ignored)}" if zones.ignored else ""
+            kept = ", ".join(f"{name} ×{zones.count(name)}" if zones.count(name) != 1 else name for name in zones.kept)
             parts.append(f"only inside the zones found by {zones.model} (confidence {zones.confidence:.2f}; "
-                         f"kept: {', '.join(zones.kept) or 'all'}{ignored})")
+                         f"kept: {kept or 'all'}{ignored})")
         if self.green:
             closing = (f"closing radius {self.closing_radius}, {self.closing_iterations} "
                        f"iteration{'s' if self.closing_iterations != 1 else ''}") if self.closing_radius > 0 else "no closing"
@@ -153,15 +176,17 @@ def to_map_space(mask: np.ndarray, image_size: int, crop_size: int, map_size: in
 def gate_map(amap: np.ndarray, rgb: np.ndarray, post: PostProcess, image_size: int, crop_size: int,
              boxes: list[dict] | None = None) -> tuple[np.ndarray, dict]:
     """The anomaly map (square, at the model's resolution) with everything outside what counts set to 0, and what was
-    done: {"gate": how it was gated, "green_ratio": the share of the map that is green}. `boxes` are the best YOLO
-    boxes per class of this image (needed when zones are on)."""
+    done: {"gate": how it was gated, "green_ratio": the share of the map that is green, "zones_used": the YOLO boxes
+    that counted}. `boxes` are the YOLO boxes found on this image (needed when zones are on): of each kept class its
+    chosen number of most confident boxes count, of each ignored class the most confident one is zeroed."""
     size = amap.shape[0]
     height, width = rgb.shape[:2]
-    gated, gate = amap, "full_map"
+    gated, gate, used = amap, "full_map", []
     if post.zones:
         kept = {name.lower() for name in post.zones.kept}
-        kept_boxes = [box for box in boxes or [] if box["class_name"].lower() in kept]
-        ignored_boxes = [box for box in boxes or [] if box["class_name"].lower() not in kept]
+        used = top_boxes_per_class(boxes or [], {name: post.zones.count(name) for name in post.zones.kept})
+        kept_boxes = [box for box in used if box["class_name"].lower() in kept]
+        ignored_boxes = [box for box in used if box["class_name"].lower() not in kept]
         if kept_boxes:
             gated = gated * to_map_space(roi_mask_original(height, width, kept_boxes), image_size, crop_size, size)
             gate = "kept_classes"
@@ -176,7 +201,7 @@ def gate_map(amap: np.ndarray, rgb: np.ndarray, post: PostProcess, image_size: i
         gated = gated * (1.0 - green)
         green_ratio = float(green.mean())
         gate = f"{gate}+suppress_green" if gate != "full_map" else "suppress_green"
-    return gated, {"gate": gate, "green_ratio": green_ratio}
+    return gated, {"gate": gate, "green_ratio": green_ratio, "zones_used": used}
 
 
 def score_from_map(amap: np.ndarray, ratio: float = 0.01) -> float:

@@ -48,11 +48,11 @@ def run(job_id: int, sessions: SessionFactory) -> None:
             chosen = json.loads((output_dir / "config.json").read_text())
         except (OSError, ValueError):
             chosen = {}
+        if chosen.get("postprocess"):  # the optional post-processing chosen for this run (evaluation and visualisation alike)
+            overrides["postprocess"] = chosen["postprocess"]
         if chosen.get("visualize"):  # a visualisation: pictures of the test images, not metrics
             metrics = run_visualization(checkpoint, dataset, output_dir, chosen["visualize"], overrides, log)
         else:
-            if chosen.get("postprocess"):
-                overrides["postprocess"] = chosen["postprocess"]
             metrics = run_evaluation(checkpoint, dataset, output_dir, overrides, log)
         if stopped():
             return

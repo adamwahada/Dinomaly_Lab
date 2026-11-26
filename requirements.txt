@@ -148,7 +148,7 @@ uvloop==0.23.0
 watchfiles==1.3.0
 websockets==17.3
 
-# YOLO zone-detection utilities (tools/, scripts using ultralytics).
+# YOLO zone detection (dataset_ops/yolo_zones.py, backend/app/services/yolo_models.py use ultralytics).
 httpcore==1.0.9
 httpx==0.28.1
 nvidia-ml-py==13.615.71

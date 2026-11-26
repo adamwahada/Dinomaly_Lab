@@ -6,8 +6,10 @@ import type { Confusion, VisualizationRecord, VisualizationSummary } from "../ap
 import { ArchivedNotice, projectPath, useProject } from "../app/project";
 import { Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
+import { PostprocessNote } from "../components/PostprocessFields";
 import { usePaging } from "../components/Pager";
 import { TableCard } from "../components/TableCard";
+import { VisualizationScores } from "../components/VisualizationScores";
 import { formatDate, formatNumber } from "../lib/format";
 
 /** The images of one visualisation: where each sits in the dataset, what it really is, what the model said, its score,
@@ -22,28 +24,45 @@ const kind = (value: string) => (value === "bad" ? "anomaly" : "good");
 const outcomeOf = (item: VisualizationRecord): Exclude<Outcome, "all"> => (item.correct ? "correct" : item.ground_truth === "bad" ? "missed" : "alarm");
 const OUTCOME_LABEL: Record<Exclude<Outcome, "all">, string> = { correct: "Correct", missed: "Missed anomaly", alarm: "False alarm" };
 
-/** The four cases of one class (or of the whole dataset): real class down, model result across. A cell is a button that
- * shows exactly those images in the list below. */
+/** What each of the four cases is called and means. */
+const CASE = {
+  tn: { code: "TN", name: "True negative", text: "Correctly classified good products." },
+  fp: { code: "FP", name: "False positive", text: "Good products incorrectly flagged as defective (false alerts)." },
+  fn: { code: "FN", name: "False negative", text: "Defective products incorrectly classified as good (missed anomalies)." },
+  tp: { code: "TP", name: "True positive", text: "Correctly detected defective products." },
+} as const;
+
+/** The four cases of one class (or of the whole dataset): real class down, model result across. Each case shows its
+ * count and its share of the real class (good products, or defective ones) and is a button that shows exactly those
+ * images in the list below. */
 function Matrix({ title, threshold, data, active, onPick }: {
   title: string; threshold?: string; data: Confusion; active: { truth: Pick; decision: Pick } | null;
   onPick: (truth: "good" | "bad", decision: "good" | "bad") => void;
 }) {
-  const cell = (truth: "good" | "bad", decision: "good" | "bad", count: number, label: string, tone: string) => (
-    <td>
-      <button type="button" className={`viz-cell ${tone}${active?.truth === truth && active?.decision === decision ? " on" : ""}`}
-        aria-label={`${title}: ${label}, ${count} images. Show them.`} onClick={() => onPick(truth, decision)}>
-        <strong>{count}</strong><span>{label}</span>
-      </button>
-    </td>
-  );
+  const percent = (count: number, of: number) => (of > 0 ? `${((count / of) * 100).toFixed(1)}%` : "–");
+  const cell = (truth: "good" | "bad", decision: "good" | "bad", key: keyof typeof CASE, tone: string) => {
+    const count = data[key], real = truth === "good" ? data.tn + data.fp : data.fn + data.tp, info = CASE[key];
+    return (
+      <td>
+        <button type="button" className={`viz-cell ${tone}${active?.truth === truth && active?.decision === decision ? " on" : ""}`}
+          aria-label={`${title}: ${info.name}, ${count} images, ${percent(count, real)} of the ${truth === "good" ? "good" : "defective"} images. ${info.text} Show them.`}
+          onClick={() => onPick(truth, decision)}>
+          <span className="viz-case"><b>{info.code}</b> {info.name}</span>
+          <strong>{count}</strong>
+          <em className="viz-pct">{percent(count, real)}</em>
+          <span className="viz-text">{info.text}</span>
+        </button>
+      </td>
+    );
+  };
   return (
     <div className="viz-matrix">
       <h3>{title}{threshold && <span className="meta"> · threshold {threshold}</span>}</h3>
       <table>
         <thead><tr><th /><th scope="col">Model: good</th><th scope="col">Model: anomaly</th></tr></thead>
         <tbody>
-          <tr><th scope="row">Real: good</th>{cell("good", "good", data.tn, "good → good", "ok")}{cell("good", "bad", data.fp, "good → anomaly", "warn")}</tr>
-          <tr><th scope="row">Real: anomaly</th>{cell("bad", "good", data.fn, "anomaly → good", "warn")}{cell("bad", "bad", data.tp, "anomaly → anomaly", "ok")}</tr>
+          <tr><th scope="row">Real: good<br /><span className="meta">{data.tn + data.fp} images</span></th>{cell("good", "good", "tn", "ok")}{cell("good", "bad", "fp", "warn")}</tr>
+          <tr><th scope="row">Real: anomaly<br /><span className="meta">{data.fn + data.tp} images</span></th>{cell("bad", "good", "fn", "warn")}{cell("bad", "bad", "tp", "ok")}</tr>
         </tbody>
       </table>
     </div>
@@ -66,6 +85,7 @@ export function VisualizationPage() {
   const [category, setCategory] = useState("all");
   const [order, setOrder] = useState<Order>("index");
   const [viewing, setViewing] = useState<number | null>(null);
+  const [scoring, setScoring] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -115,6 +135,9 @@ export function VisualizationPage() {
   return (
     <>
       <PageHeader title={`${run} · ${checkpoint}`}>
+        {summary && records.length > 0 && (
+          <button type="button" className="secondary" id="viz-scores-open" onClick={() => setScoring(true)}>Scores</button>
+        )}
         <Link className="button-link secondary" to={projectPath(project.id, "checkpoints")}>Back to checkpoints</Link>
       </PageHeader>
       <main>
@@ -138,6 +161,9 @@ export function VisualizationPage() {
                     </>
                   )}
                 </dd>
+                {summary.postprocess?.label && (
+                  <><dt>Post-processing</dt><dd id="viz-postprocess"><PostprocessNote post={summary.postprocess} summary={summary.postprocess_summary} /></dd></>
+                )}
                 <dt>Images</dt><dd>{summary.rendered}{summary.rendered < summary.samples ? ` drawn of ${summary.samples} test images` : " test images"} · {formatDate(summary.created_at_utc ?? "")}</dd>
               </dl>
             </section>
@@ -145,8 +171,9 @@ export function VisualizationPage() {
             {matrix && (
               <section className="card" id="viz-matrix">
                 <h2>How the model classified the test images</h2>
-                <p className="meta">Counted on all {summary.samples} test images{summary.categories.length ? ", each class on its own" : ""}.
-                  Click a case to list its images.</p>
+                <p className="meta">Counted on all {summary.samples} test images{summary.categories.length ? ", each class on its own" : ""}
+                  {summary.matrix_from_records ? " (worked out from this run's saved results)" : ""}. Each percentage is the share of its real
+                  class: the good images, or the defective ones. Click a case to list its images.</p>
                 <div className="viz-matrices">
                   {summary.categories.length === 0
                     ? <Matrix title="All images" data={matrix.all} active={truth !== "all" && decision !== "all" ? { truth, decision } : null}
@@ -215,6 +242,8 @@ export function VisualizationPage() {
                 </ul>
               )}
             </TableCard>
+
+            <VisualizationScores open={scoring} onClose={() => setScoring(false)} run={run} records={records} summary={summary} />
 
             <Modal id="viz-view" className="modal image-modal" open={current != null} bodyClassName={null} onClose={() => setViewing(null)}
               title={current?.image ?? "Image"} meta={current && viewing !== null ? `${viewing + 1} / ${shown.length}` : ""}

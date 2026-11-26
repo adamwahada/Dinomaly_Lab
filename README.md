@@ -1,12 +1,11 @@
 # Dinomaly anomaly training platform
 
-Dinomaly PCB anomaly detection: a web platform (React + FastAPI + PostgreSQL)
+Dinomaly anomaly detection: a web platform (React + FastAPI + PostgreSQL)
 to prepare datasets, queue and monitor training on the GPU, browse sessions
 and checkpoints, and run evaluations; plus terminal commands that use the
 same training code. Work is organised by **client → project**: every
 dataset, checkpoint, experiment, training run and evaluation belongs to one
-project. YOLO utilities in `tools/` are separate; YOLO training is
-not part of the platform.
+project. YOLO training is not part of the platform (it only uses finished YOLO models for inspection zones).
 
 ## Layout
 
@@ -20,8 +19,6 @@ training/        cli/ terminal commands, workers/ queued job processes,
                  execution/ shared run setup (calls dinomaly_core.runner)
 dataset_ops/     dataset layout, masks, splitting, previews, colour conversions
 dinomaly_core/   model, data, and training implementation (runner.train_model)
-scripts/         official/upstream Dinomaly scripts (not used by the platform)
-tools/           independent PCB and inference utilities
 deploy/          Dockerfiles, Compose stack, HTTPS proxy, runbook (deploy/README.md)
 ```
 
@@ -52,7 +49,7 @@ The host needs an NVIDIA driver compatible with CUDA 12.8 and the NVIDIA
 Container Toolkit for Docker. The frontend uses Node.js 24 LTS; versions are
 pinned in `frontend/package-lock.json`.
 
-`requirements.txt` also installs `ultralytics` (and the full `opencv-python` it requires) for the YOLO utilities in `tools/`; the platform itself does not use them.
+`requirements.txt` also installs `ultralytics` (and the full `opencv-python` it requires) for YOLO inspection zones (`dataset_ops/yolo_zones.py`, `backend/app/services/yolo_models.py`).
 
 ## Configuration
 
@@ -108,7 +105,7 @@ files live in its own folder under `paths.data_root`:
 ```text
 <data_root>/
 ├── Globex/                     # client folder (made from the name when created, never renamed)
-│   └── pcb_demo/               # project folder
+│   └── demo_project/               # project folder
 │       ├── datasets/
 │       ├── checkpoints/        # <name>.pth, <name>.json, evaluations/<checkpoint>/evaluation_vN/
 │       ├── experiments/        # <dataset>_vN/ training sessions
@@ -237,8 +234,8 @@ own (selection, search, filters, sorting, page, open dialog, picture being viewe
 
 ## Evaluating with post-processing
 
-An evaluation can gate the anomaly map after the model has run, exactly as the full-card scripts
-(`pcb_scripts/infer_yolo_gated_with_closing.py`, and `infer_yolo_gated.py` which is the same without the closing) do,
+An evaluation can gate the anomaly map after the model has run, exactly as the original full-card
+scripts (`infer_yolo_gated_with_closing.py`, and `infer_yolo_gated.py` which is the same without the closing; both since removed from the repository) did,
 instead of scoring the whole map. In the Evaluation panel of a checkpoint, under the dataset:
 
 - **Keep anomalies only inside the zones**: a list of the project's YOLO models appears (`yolo_models/*.pt` of the project;
@@ -261,7 +258,7 @@ closing_iterations}` (the model is a file name of the project's `yolo_models`; a
 refused), `GET /api/yolo-models?project_id=` lists the models with their classes (read once by loading the model, then
 cached in a hidden `.<model>.classes.json` beside it).
 
-Checked against the scripts: on 60 test images of the original F1_TOP_18-09-2026 cards (yolo12s zone model, confidence
+Checked against the scripts: on 60 test images of a sample dataset of cards (yolo12s zone model, confidence
 0.40, closing 3 x 2) the platform's gated scores equal the scripts' own functions' to 1.2e-7, and the gate mode of every
 image is the same. The YOLO model adds about 128 MiB to an evaluation (ViT-base 560: 7,954 -> 8,082 MiB), which the
 readiness check includes. Copy new YOLO models into the project's `yolo_models` folder.
@@ -272,13 +269,11 @@ AUPRO is computed on a fixed 0 to 0.3 false-positive axis (`dataset_ops/postproc
 stretches whatever range the map reaches to 0..1, and a gated map (95% of its pixels exactly 0) only reaches about 5%,
 which made it look worse (0.82 instead of 0.97). The two AUPRO values agree within about 0.02.
 
-An earlier version gated by the non-black rectangles of the already zone-cut yolo_zones dataset (no longer offered: the
-zones now come from YOLO on the full card). What it showed on the yolo_zones checkpoint (60 test images, 16 bad; image AUROC / AP): none 0.740 / 0.410,
-zones only 0.811 / 0.575, zones + green (closing 3) 0.801 / 0.598, green only 0.715 / 0.380. The gain of "zones only" is
-not from removing the heat outside the zones (only 8% of the scoring pixels lie there; zeroing them and averaging the
-same 655 pixels gives 0.743). It comes from the score rule: the zones cover 4.7% of the image, so "the top 1%" is then
-about 30 pixels instead of 655. Averaging the top 31 pixels of the *ungated* map gives 0.811 as well (top 10: 0.808,
-100: 0.797, 300: 0.777). Ignoring green does not help because about 37% of the labelled defect pixels lie on green.
+An earlier version gated by the non-black rectangles of an already zone-cut dataset (no longer offered: the zones now
+come from YOLO on the full image). Its gain came from the score rule, not from removing heat outside the zones: when the
+zones cover only a few percent of the image, "the top 1%" of the scoring pixels is far fewer pixels than on the full
+image, and averaging the same small number of top pixels of the *ungated* map gives the same score. Ignoring the green
+mask did not help when many labelled defect pixels lie on green.
 
 ## Training memory: estimate, refusal, and the Train form
 
@@ -298,9 +293,9 @@ small permanent processes hold), is refused when it is submitted (`DOES_NOT_FIT`
 starting and ending in "CUDA out of memory"; the Start button is disabled with the same message. If the GPU cannot be
 queried, nothing is refused. A run that fits but has to wait for the GPU still waits in the queue as before.
 
-Re-measure after changing the GPU, the model or the training step: `python -m tools.gpu.measure_training_memory measure
+Re-measure after changing the GPU, the model or the training step: `python -m backend.cli.measure_training_memory measure
 grid.jsonl` (about an hour; it waits for the platform to be completely idle, and stops within a second if a training or
-evaluation appears), then `python -m tools.gpu.measure_training_memory table grid.jsonl` prints the `TRAINING_PEAK_MIB`
+evaluation appears), then `python -m backend.cli.measure_training_memory table grid.jsonl` prints the `TRAINING_PEAK_MIB`
 literal. Measure one setting with `--backbone … --crop … --batch …` to check the table. The tool holds the input batch
 through the backward pass like a real run does: not doing so lowered the peak of the reference setting by 944 MiB.
 
@@ -372,6 +367,13 @@ pictures. The results page shows the confusion matrix (good→good, good→anoma
 test images, per class for a multi-class dataset, and each cell lists its images; the outcome filter separates missed
 anomalies from false alarms.
 
+The **post-processing** options of an evaluation (keep the map only inside the zones a YOLO model finds, and/or ignore
+the green board) can be chosen here too. The map is then gated exactly as in the evaluation (`gate_map` and
+`score_from_map`) before anything else: the image score, the threshold (best F1 over the *gated* scores, so with the same
+options and dataset it equals the evaluation's `Optimal_Threshold_F1`), the classification and what is drawn (heat and boxes
+appear only where the map was kept). Without them nothing changes. The results page lists what was applied and how many
+images had a zone found or green removed; for plain RGB datasets only.
+
 It is a job of kind `visualization` in `evaluation_jobs` (migration 0012): it takes the evaluation's place on the GPU
 (one at a time, the same memory check), runs in the runner service like an evaluation, and can be stopped. The result
 is `checkpoints/evaluations/<checkpoint>/visualization_vN/` (`panels/*.jpg` original | result, `records.json`,
@@ -379,5 +381,4 @@ is `checkpoints/evaluations/<checkpoint>/visualization_vN/` (`panels/*.jpg` orig
 every image with its folder in the dataset (`test/good`, `test/bad`, and its category), its real class, the model's
 result, correct or missed anomaly / false alarm, the score, filters and a viewer. Code: `dinomaly_core/visualization.py`
 (the map is placed on the photo through the same resize and centre crop the model saw, so heat and boxes line up),
-`backend/app/services/visualization_service.py`. The terminal commands `training.cli.visualize` and
-`tools/inference/visualize_bboxes.py` are unchanged.
+`backend/app/services/visualization_service.py`. The terminal command `training.cli.visualize` is unchanged.

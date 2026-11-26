@@ -28,7 +28,7 @@ x-hardening: &hardening
 services:
   postgres:
     <<: *logging
-    image: postgres:16-alpine
+    image: postgres:16.14-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: dinomaly

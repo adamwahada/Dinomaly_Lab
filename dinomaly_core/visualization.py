@@ -5,7 +5,7 @@ Two modes, each saved as one panel per image, original | result:
 - ``heatmap``: the anomaly map as a colour overlay on the whole original photo (the same colours as
   ``runner.visualize_model``).
 - ``boxes``: a red box around the hottest zone that is big enough, drawn only on the images the model classifies as
-  anomalous (the box rule of tools/inference/visualize_bboxes.py: hot pixels, dilated, regions of at least 0.1% of
+  anomalous (the box rule of the original visualize_bboxes.py script, no longer in the repository: hot pixels, dilated, regions of at least 0.1% of
   the image; here the hottest of them, and a lower heat level when none is big enough).
 
 The model sees the photo resized to image_size x image_size (the aspect ratio is not kept) and then centre-cropped to
@@ -16,6 +16,11 @@ the evaluation (top 1% of the blurred 256 px map; at or above the threshold it i
 Nothing is written on the pictures (no labels, no text on the boxes): the gallery names the two halves around them, so
 no detail is hidden. A multi-class dataset has a threshold per category (the best one for that category unless one is
 given), since one category can perform better than another, and a confusion matrix per category.
+
+The evaluation's optional post-processing (``postprocess``: keep the map only inside the zones a YOLO model finds and/or
+set it to 0 on the green board) can be applied here too, through the same ``gate_map`` and ``score_from_map`` as the
+evaluation. The gated map then decides everything: the score of every image, the threshold chosen over those scores, the
+classification, and what is drawn (heat and boxes appear only where the map was kept).
 """
 
 from __future__ import annotations
@@ -30,6 +35,8 @@ import numpy as np
 import torch
 from PIL import Image
 from torch.utils.data import DataLoader
+
+from dataset_ops.postprocess import PostProcess, gate_map, score_from_map
 
 from .dataset import get_data_transforms
 from .runner import (
@@ -218,16 +225,41 @@ def render_visualization(
     gaussian = get_gaussian_kernel(kernel_size=5, sigma=4).to(device)
     log(f"Dataset: {root}; {len(test_data)} test images; input mode {input_mode}; model input {image_size}, crop {crop_size}")
 
-    # 1. The score of every test image: the threshold is chosen over all of them, whatever is rendered.
+    post = PostProcess.from_dict(override.get("postprocess"), trusted=True)
+    detector = None
+    if post is not None:
+        if post.zones and not Path(post.zones.path).is_file():
+            raise ValueError(f"The YOLO model {post.zones.model!r} was not found ({post.zones.path or 'no path'}).")
+        if input_mode != "rgb":
+            raise ValueError(f"Post-processing works on plain RGB images; this dataset's images are converted ({input_mode}).")
+        if post.zones:
+            from dataset_ops.yolo_zones import ZoneDetector
+
+            detector = ZoneDetector(post.zones.path, post.zones.confidence, str(device))
+            log(f"YOLO model: {post.zones.model} (confidence {post.zones.confidence:.2f}); classes {detector.names}; "
+                f"kept {list(post.zones.kept)}; ignored {list(post.zones.ignored) or '(none)'}")
+        log(f"Post-processing: {post.as_dict()['label']}")
+
+    # 1. The score of every test image: the threshold is chosen over all of them, whatever is rendered. With
+    # post-processing the score is that of the gated map, as in the evaluation, and how each map was gated is kept.
     scores: list[float] = []
+    gates: list[dict[str, Any]] = []
     loader = DataLoader(test_data, batch_size=int(override.get("batch_size", 8)), shuffle=False,
                         num_workers=int(override.get("workers", 2)))
     with torch.no_grad():
-        for images, _gts, _labels, _paths in loader:
+        for images, _gts, _labels, paths in loader:
             en, de = model(images.to(device))
             amap, _ = cal_anomaly_maps(en, de, images.shape[-1])
-            blurred = postprocess_anomaly_map(amap, resize_mask=256, gaussian_kernel=gaussian)
-            scores.extend(image_level_score_from_map(blurred, max_ratio=0.01).cpu().tolist())
+            if post is None:
+                blurred = postprocess_anomaly_map(amap, resize_mask=256, gaussian_kernel=gaussian)
+                scores.extend(image_level_score_from_map(blurred, max_ratio=0.01).cpu().tolist())
+            else:
+                blurred = postprocess_anomaly_map(amap, resize_mask=None, gaussian_kernel=gaussian)[:, 0].cpu().numpy()
+                for one, path in zip(blurred, paths):
+                    boxes = detector.detect(path) if detector else None
+                    gated, info = gate_map(one, np.asarray(Image.open(path).convert("RGB")), post, image_size, crop_size, boxes)
+                    scores.append(score_from_map(gated))
+                    gates.append({**info, "yolo": boxes or []})
             log(f"Scored {len(scores)}/{len(test_data)}")
     labels = np.asarray([int(label) for label in test_data.labels])
     scores_array = np.asarray(scores)
@@ -261,6 +293,8 @@ def render_visualization(
             display = postprocess_anomaly_map(amap, resize_mask=None, gaussian_kernel=gaussian)[0, 0].cpu().numpy()
             source_image = Image.open(path).convert("RGB")
             width, height = source_image.size
+            if post is not None:   # what is drawn is the gated map, with the zones the evaluation step found for this image
+                display, _ = gate_map(display, np.asarray(source_image), post, image_size, crop_size, gates[index]["yolo"] or None)
             original = cv2.cvtColor(np.asarray(source_image), cv2.COLOR_RGB2BGR)
             placed, inside = place_in_original(normalised_u8(display), image_size, crop_size, width, height)
             score, label = float(scores_array[index]), int(label)
@@ -286,6 +320,7 @@ def render_visualization(
                 "label": label, "ground_truth": "bad" if label == 1 else "good", "score": score,
                 "decision": "bad" if anomalous else "good", "threshold": used, "correct": correct, "panel": f"panels/{name}",
                 "box": list(box) if box else None, "size": [width, height],
+                **({"gate": gates[index]["gate"], "green_ratio": round(gates[index]["green_ratio"], 4)} if post else {}),
             })
             if done % 10 == 0 or done == len(chosen):
                 log(f"Rendered {done}/{len(chosen)}")
@@ -304,6 +339,14 @@ def render_visualization(
         "matrix": matrix, "categories": sorted(category for category in per_category if category is not None),
         "dataset_path": str(root), "checkpoint_path": str(Path(checkpoint_path).resolve()), "input_mode": input_mode,
         "model_input_size": image_size, "model_crop_size": crop_size, "created_at_utc": utc_now(),
+        "postprocess": post.as_dict() if post else None,
+        "postprocess_summary": {
+            "images": len(gates),
+            "zones_found": sum("kept_classes" in item["gate"] for item in gates) if post.zones else None,
+            "no_zone_full_map": sum("fallback_full_heatmap" in item["gate"] for item in gates) if post.zones else None,
+            "ignored_zeroed": sum("zero_ignored" in item["gate"] for item in gates) if post.zones else None,
+            "green_zeroed": sum("suppress_green" in item["gate"] for item in gates) if post.green else None,
+        } if post else None,
     }
     json_dump(records, output_dir / "records.json")
     json_dump(summary, output_dir / "visualization.json")

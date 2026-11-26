@@ -19,6 +19,7 @@ from backend.app.services.account_service import AccountService
 from backend.app.services.asset_service import AssetService
 from backend.app.services.checkpoint_archive_service import CheckpointArchiveService
 from backend.app.services.clone_service import CloneService
+from backend.app.services.dataset_image_service import DatasetImageService
 from backend.app.services.merge_service import MergeService
 from backend.app.services.rename_service import RenameService
 from backend.app.services.visualization_service import VisualizationService
@@ -151,6 +152,7 @@ def create_app(settings: Settings | None = None, *, gpu_query=None, popen=None,
         app.state.clone_service = CloneService(app.state.asset_service)
         app.state.merge_service = MergeService(app.state.asset_service)
         app.state.rename_service = RenameService(app.state.asset_service)
+        app.state.dataset_image_service = DatasetImageService(app.state.asset_service, paths.state / "views")
         app.state.visualization_service = VisualizationService()
         app.state.checkpoint_archive_service = CheckpointArchiveService(app.state.sessions)
         app.state.log_service = LogService(app.state.sessions)

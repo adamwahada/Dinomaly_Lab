@@ -6,7 +6,6 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-import pytest
 
 from backend.app.services.gpu_service import GpuService, estimate_evaluation_mib
 
@@ -65,8 +64,8 @@ def test_an_outside_process_leaves_too_little_room():
 
 def test_the_page_asks_through_the_api(client, admin, data_root):
     from conftest import create_project, make_checkpoint
-    project = create_project(admin, "Globex", "pcb_demo")
-    make_checkpoint(data_root / "Globex/pcb_demo/checkpoints/m.pth", {"backbone": "dinov2reg_vit_small_14", "crop_size": 392})
+    project = create_project(admin, "Globex", "demo_project")
+    make_checkpoint(data_root / "Globex/demo_project/checkpoints/m.pth", {"backbone": "dinov2reg_vit_small_14", "crop_size": 392})
     body = client.get("/api/evaluation/readiness", params={"project_id": project["id"], "checkpoint": "m.pth"}).json()
     assert body["ready"] is True and body["need_mib"] == 1808
     assert client.get("/api/evaluation/readiness", params={"project_id": project["id"], "checkpoint": "../x.pth"}).status_code in (400, 404)

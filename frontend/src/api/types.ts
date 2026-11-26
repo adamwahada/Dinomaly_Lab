@@ -81,6 +81,10 @@ export interface GpuProcess {
   dataset?: string;
   dataset_path?: string;
   activity?: "training" | "evaluation";
+  /** For a process that is not a platform job: the program and arguments, its service or container, seconds running. */
+  command?: string;
+  owner?: string;
+  running_for_s?: number;
   owned_by_dashboard?: boolean;
 }
 
@@ -261,6 +265,56 @@ export interface DatasetImage {
   overlay?: boolean;
 }
 
+/** A group of images inside a dataset (or a category of it). */
+export type ImageGroup = "train/good" | "test/good" | "test/bad";
+
+/** What can be done to the images of the folder shown: set only when the listing is exactly one image group of a ready dataset. */
+export interface ImageEdit {
+  dataset: string;
+  category: string | null;
+  group: ImageGroup;
+  /** The other groups an image can be moved to. */
+  targets: ImageGroup[];
+  /** Items in the dataset's deleted box. */
+  trash: number;
+}
+
+export interface ImageSkip { relative: string; reason: string }
+export interface MovedImage { relative: string; name: string; from: string; to: string; mask: "kept" | "removed" | "none" }
+export interface MoveResult { ok: boolean; moved: MovedImage[]; skipped: ImageSkip[] }
+export interface TrashedImage { relative: string; name: string; trash_id: string; from: string; mask: boolean }
+export interface DeleteImagesResult { ok: boolean; trashed: TrashedImage[]; skipped: ImageSkip[] }
+
+export interface TrashEntry {
+  id: string;
+  name: string;
+  category: string | null;
+  from: string;
+  has_mask: boolean;
+  trashed_by: string;
+  trashed_at: string;
+  bytes: number;
+  /** A ready-to-use URL of the preview (webp). */
+  preview: string;
+}
+export interface TrashListing { dataset: string; entries: TrashEntry[]; total_bytes: number }
+export interface RestoreResult { ok: boolean; restored: string[]; skipped: { id: string; reason: string }[] }
+export interface PurgeResult { ok: boolean; purged: number; files: number; bytes: number }
+
+export type ImageEventAction = "moved" | "deleted" | "restored" | "purged";
+export interface ImageEvent {
+  id: number;
+  action: ImageEventAction;
+  image: string;
+  category: string | null;
+  from: string | null;
+  to: string | null;
+  mask_note: string | null;
+  user: string;
+  at: string;
+}
+export interface ImageHistory { total: number; events: ImageEvent[] }
+
 export interface DatasetSummary {
   dataset_root: string;
   train_good: number;
@@ -287,6 +341,8 @@ export interface BrowseListing {
   good_folder: string | null;
   bad_folder: string | null;
   image_folders: string[];
+  /** Editing the images of this folder (move, delete); absent or null when it is not one image group of a ready dataset. */
+  image_edit?: ImageEdit | null;
 }
 
 export interface SplitResult {
@@ -387,6 +443,8 @@ export interface VisualizationSummary {
   thresholds?: { category: string | null; value: number; source: string }[];
   /** The confusion matrix over every test image: of the whole dataset, and of each category. */
   matrix?: { all: Confusion; categories: Record<string, Confusion> };
+  /** The matrix was worked out from the saved per-image results (an older run did not store it). */
+  matrix_from_records?: boolean;
   samples: number;
   rendered: number;
   limit: number | null;
@@ -394,6 +452,9 @@ export interface VisualizationSummary {
   categories: string[];
   input_mode: string | null;
   created_at_utc: string | null;
+  /** The post-processing the map went through before scoring and drawing (null: none), and what it did. */
+  postprocess?: { label?: string } | null;
+  postprocess_summary?: Record<string, number | null> | null;
 }
 
 /** One image of a visualisation: where it sits in the dataset, what it really is, what the model said. */

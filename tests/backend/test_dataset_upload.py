@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from backend.app.services import upload_service
-from conftest import ORIGIN, PASSWORD, create_project, sign_in
+from conftest import ORIGIN, create_project
 
 OCTET = {"Content-Type": "application/octet-stream"}
 
@@ -43,7 +43,7 @@ def make_zip(entries: dict, *, links: dict | None = None) -> bytes:
 
 @pytest.fixture()
 def project(client, data_root):
-    return create_project(client, "Globex", "pcb_demo")
+    return create_project(client, "Globex", "demo_project")
 
 
 def start(client, project, name="uploaded"):
@@ -68,7 +68,7 @@ def upload_all(client, project, name, files: dict):
 
 
 def datasets_dir(data_root: Path) -> Path:
-    return data_root / "Globex" / "pcb_demo" / "datasets"
+    return data_root / "Globex" / "demo_project" / "datasets"
 
 
 def staging(data_root: Path) -> list[str]:

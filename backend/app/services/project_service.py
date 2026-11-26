@@ -361,11 +361,3 @@ class ProjectService:
                                f"Reactivate it first.")
         return scope
 
-    def scopes(self, project_ids) -> dict[int, ProjectScope]:
-        ids = sorted({int(project_id) for project_id in project_ids if project_id is not None})
-        if not ids:
-            return {}
-        with transaction(self.sessions) as session:
-            repository = ProjectRepository(session)
-            return {project.id: project_scope(project, self.data_root)
-                    for project in (repository.project(project_id) for project_id in ids) if project is not None}

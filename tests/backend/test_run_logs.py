@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from backend.app.db.engine import transaction
-from backend.app.db.models import EvaluationJob, TrainingJob
+from backend.app.db.models import EvaluationJob
 from backend.app.services import log_service
 from conftest import create_project
 from test_deletes import add_job
@@ -13,10 +13,10 @@ from test_deletes import add_job
 
 @pytest.fixture()
 def world(app, client, admin, data_root):
-    pcb = create_project(admin, "Globex", "pcb_demo")
+    pcb = create_project(admin, "Globex", "demo_project")
     other = create_project(admin, "Acme", "welding")
-    experiments = data_root / "Globex/pcb_demo/experiments"
-    session = experiments / "F1_TOP_v1"
+    experiments = data_root / "Globex/demo_project/experiments"
+    session = experiments / "PARTS_A_v1"
     session.mkdir(parents=True)
     log = session / "train.log"
     log.write_text("starting\nTraining failed: CUDA out of memory.\n")
@@ -48,8 +48,8 @@ def test_a_long_log_shows_its_end_from_a_line_start_and_downloads_whole(client, 
 
 
 def test_records_of_the_older_layout_find_their_log_in_this_project(client, app, world):
-    legacy = add_job(app, world["pcb"], "finished", id="legacy-1", log_path="/app/experiments/F1_TOP_v1/train.log",
-                     experiment_dir="/app/experiments/F1_TOP_v1")
+    legacy = add_job(app, world["pcb"], "finished", id="legacy-1", log_path="/app/experiments/PARTS_A_v1/train.log",
+                     experiment_dir="/app/experiments/PARTS_A_v1")
     assert get_log(client, world["pcb"], legacy).json()["text"].startswith("starting")
 
 
@@ -80,7 +80,7 @@ def test_a_run_without_a_log_says_so(client, app, world):
 
 
 def test_an_evaluation_log_is_read_the_same_way(client, app, world, data_root):
-    folder = data_root / "Globex/pcb_demo/checkpoints/evaluations/model/evaluation_v1"
+    folder = data_root / "Globex/demo_project/checkpoints/evaluations/model/evaluation_v1"
     folder.mkdir(parents=True)
     (folder / "evaluation.log").write_text("Image AUROC 0.9\n")
     with transaction(app.state.sessions) as session:

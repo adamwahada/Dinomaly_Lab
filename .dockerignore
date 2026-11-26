@@ -84,3 +84,9 @@ frontend/dist
 *secret*
 *.secret
 secrets/
+
+# Generated reports and the presentation (not part of any image)
+docs
+presentation
+reverse_engineering
+reverse_engineer_phase*.md
